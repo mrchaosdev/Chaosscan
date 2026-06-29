@@ -188,23 +188,56 @@ where
     })
     .await;
 
-    while let Some(url) = queue.pop_front() {
-        if pages.len() >= options.max_pages {
-            break;
-        }
+    const CRAWL_CONCURRENCY: usize = 8;
+    let mut in_flight: tokio::task::JoinSet<anyhow::Result<PageSnapshot>> =
+        tokio::task::JoinSet::new();
 
-        let normalized = normalize_url(url.clone());
-        if !visited.insert(normalized.clone()) {
-            continue;
+    // Seed initial concurrent slots
+    while in_flight.len() < CRAWL_CONCURRENCY && pages.len() + in_flight.len() < options.max_pages {
+        match queue.pop_front() {
+            None => break,
+            Some(url) => {
+                let normalized = normalize_url(url);
+                if visited.insert(normalized.clone()) {
+                    let c = client.clone();
+                    let mb = config.max_body_bytes;
+                    in_flight.spawn(async move { fetch_page(&c, normalized, mb).await });
+                }
+            }
         }
+    }
 
-        let snapshot = match fetch_page(&client, normalized.clone(), config.max_body_bytes).await {
-            Ok(snapshot) => snapshot,
-            Err(error) if pages.is_empty() => return Err(error),
-            Err(error) => {
-                tracing::warn!(url = %normalized, error = %error, "skipping page");
+    while let Some(join_result) = in_flight.join_next().await {
+        let result = match join_result {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, "crawl task panicked");
                 continue;
             }
+        };
+
+        let snapshot = match result {
+            Err(error) if pages.is_empty() && in_flight.is_empty() => return Err(error),
+            Err(error) => {
+                tracing::warn!(error = %error, "skipping page");
+                while in_flight.len() < CRAWL_CONCURRENCY
+                    && pages.len() + in_flight.len() < options.max_pages
+                {
+                    match queue.pop_front() {
+                        None => break,
+                        Some(url) => {
+                            let normalized = normalize_url(url);
+                            if visited.insert(normalized.clone()) {
+                                let c = client.clone();
+                                let mb = config.max_body_bytes;
+                                in_flight.spawn(async move { fetch_page(&c, normalized, mb).await });
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            Ok(snapshot) => snapshot,
         };
 
         findings.extend(evaluate_passive_rules(&snapshot, rules));
@@ -221,7 +254,7 @@ where
         }
 
         for link in discover_same_origin_links(&snapshot.body, &snapshot.url, &base_url) {
-            if pages.len() + queue.len() >= options.max_pages {
+            if pages.len() + queue.len() + in_flight.len() >= options.max_pages {
                 break;
             }
             if !visited.contains(&link) {
@@ -255,6 +288,23 @@ where
             ),
         })
         .await;
+
+        // Fill more concurrent slots from queue
+        while in_flight.len() < CRAWL_CONCURRENCY
+            && pages.len() + in_flight.len() < options.max_pages
+        {
+            match queue.pop_front() {
+                None => break,
+                Some(url) => {
+                    let normalized = normalize_url(url);
+                    if visited.insert(normalized.clone()) {
+                        let c = client.clone();
+                        let mb = config.max_body_bytes;
+                        in_flight.spawn(async move { fetch_page(&c, normalized, mb).await });
+                    }
+                }
+            }
+        }
     }
 
     if options.active_checks {
@@ -908,195 +958,214 @@ async fn run_active_checks(
     rules: &RuleSet,
     max_body_bytes: usize,
 ) -> Vec<ScanFinding> {
-    let mut findings = Vec::new();
-
-    for rule in rules
+    let active_rules: Vec<&Rule> = rules
         .rules
         .iter()
         .filter(|rule| rule.enabled && rule.mode == RuleMode::Active)
-    {
-        match rule.check.as_str() {
-            "well_known_exposure" => {
-                findings.extend(
-                    check_well_known_exposures(client, base_url, rule, max_body_bytes).await,
-                );
-            }
-            "robots_sensitive_paths" => {
-                if let Some(finding) = check_robots(client, base_url, rule, max_body_bytes).await {
-                    findings.push(finding);
-                }
-            }
-            "security_txt" => {
-                if let Some(finding) =
-                    check_security_txt(client, base_url, rule, max_body_bytes).await
-                {
-                    findings.push(finding);
-                }
-            }
-            "http_method_probe" => {
-                findings.extend(check_http_methods(client, base_url, rule).await);
-            }
-            "cors_origin_reflect" => {
-                if let Some(f) = check_cors_reflect(client, base_url, rule).await {
-                    findings.push(f);
-                }
-            }
-            "open_redirect_probe" => {
-                if let Some(f) = check_open_redirect(client, base_url, crawled_urls, rule).await {
-                    findings.push(f);
-                }
-            }
-            "sql_error_probe" => {
-                findings.extend(
-                    check_sql_error_probe(client, base_url, crawled_urls, rule, max_body_bytes)
-                        .await,
-                );
-            }
-            "reflected_xss_probe" => {
-                findings.extend(
-                    check_reflected_xss(client, base_url, crawled_urls, rule, max_body_bytes).await,
-                );
-            }
-            "path_traversal_probe" => {
-                findings.extend(
-                    check_path_traversal(client, base_url, crawled_urls, rule, max_body_bytes)
-                        .await,
-                );
-            }
-            "ssrf_probe" => {
-                findings
-                    .extend(check_ssrf(client, base_url, crawled_urls, rule, max_body_bytes).await);
-            }
-            "xxe_probe" => {
-                findings
-                    .extend(check_xxe(client, base_url, crawled_urls, rule, max_body_bytes).await);
-            }
-            "idor_probe" => {
-                findings.extend(check_idor(client, crawled_urls, rule, max_body_bytes).await);
-            }
-            "rate_limit_probe" => {
-                findings.extend(check_rate_limiting(client, base_url, crawled_urls, rule).await);
-            }
-            "cmd_injection_probe" => {
-                findings.extend(
-                    check_cmd_injection(client, base_url, crawled_urls, rule, max_body_bytes).await,
-                );
-            }
-            "ssti_probe" => {
-                findings
-                    .extend(check_ssti(client, base_url, crawled_urls, rule, max_body_bytes).await);
-            }
-            "stored_xss_probe" => {
-                findings.extend(
-                    check_stored_xss(
-                        client,
-                        base_url,
-                        crawled_urls,
-                        form_actions,
-                        rule,
-                        max_body_bytes,
-                    )
-                    .await,
-                );
-            }
-            "jwt_weak_probe" => {
-                findings.extend(
-                    check_jwt_weak(client, base_url, crawled_urls, rule, max_body_bytes).await,
-                );
-            }
-            "graphql_probe" => {
-                findings.extend(check_graphql(client, base_url, rule, max_body_bytes).await);
-            }
-            "backup_file_probe" => {
-                findings.extend(check_backup_files(client, base_url, rule, max_body_bytes).await);
-            }
-            "nosql_inject_probe" => {
-                findings.extend(
-                    check_nosql_inject(client, base_url, crawled_urls, rule, max_body_bytes).await,
-                );
-            }
-            "crlf_inject_probe" => {
-                findings.extend(check_crlf_inject(client, base_url, crawled_urls, rule).await);
-            }
-            "host_header_inject_probe" => {
-                findings
-                    .extend(check_host_header_inject(client, base_url, rule, max_body_bytes).await);
-            }
-            "ssi_inject_probe" => {
-                findings.extend(
-                    check_ssi_inject(client, base_url, crawled_urls, rule, max_body_bytes).await,
-                );
-            }
-            "ldap_inject_probe" => {
-                findings.extend(
-                    check_ldap_inject(client, base_url, crawled_urls, rule, max_body_bytes).await,
-                );
-            }
-            "default_creds_probe" => {
-                findings.extend(check_default_creds(client, base_url, rule, max_body_bytes).await);
-            }
-            "el_inject_probe" => {
-                findings.extend(
-                    check_el_inject(client, base_url, crawled_urls, rule, max_body_bytes).await,
-                );
-            }
-            "cors_null_probe" => {
-                findings.extend(check_cors_null_active(client, base_url, crawled_urls, rule).await);
-            }
-            "verb_tamper_probe" => {
-                findings.extend(check_verb_tamper(client, base_url, crawled_urls, rule).await);
-            }
-            "file_upload_probe" => {
-                findings.extend(
-                    check_file_upload(
-                        client,
-                        base_url,
-                        crawled_urls,
-                        form_actions,
-                        rule,
-                        max_body_bytes,
-                    )
-                    .await,
-                );
-            }
-            "prototype_pollution_probe" => {
-                findings.extend(
-                    check_prototype_pollution(client, base_url, crawled_urls, rule, max_body_bytes)
-                        .await,
-                );
-            }
-            "http_smuggling_probe" => {
-                findings.extend(check_http_smuggling(client, base_url, rule).await);
-            }
-            "path_auth_bypass_probe" => {
-                findings
-                    .extend(check_path_auth_bypass(client, base_url, rule, max_body_bytes).await);
-            }
-            "mass_assignment_probe" => {
-                findings.extend(
-                    check_mass_assignment(
-                        client,
-                        base_url,
-                        crawled_urls,
-                        form_actions,
-                        rule,
-                        max_body_bytes,
-                    )
-                    .await,
-                );
-            }
-            "jwt_role_tamper_probe" => {
-                findings.extend(
-                    check_jwt_role_tamper(client, base_url, crawled_urls, rule, max_body_bytes)
-                        .await,
-                );
-            }
-            _ => {}
-        }
-    }
+        .collect();
 
-    findings
+    type CheckFuture<'a> =
+        std::pin::Pin<Box<dyn std::future::Future<Output = Vec<ScanFinding>> + Send + 'a>>;
+
+    let check_futs: Vec<CheckFuture<'_>> = active_rules
+        .into_iter()
+        .map(|rule| -> CheckFuture<'_> {
+            match rule.check.as_str() {
+                "well_known_exposure" => {
+                    Box::pin(check_well_known_exposures(client, base_url, rule, max_body_bytes))
+                }
+                "robots_sensitive_paths" => Box::pin(async move {
+                    check_robots(client, base_url, rule, max_body_bytes)
+                        .await
+                        .into_iter()
+                        .collect()
+                }),
+                "security_txt" => Box::pin(async move {
+                    check_security_txt(client, base_url, rule, max_body_bytes)
+                        .await
+                        .into_iter()
+                        .collect()
+                }),
+                "http_method_probe" => Box::pin(check_http_methods(client, base_url, rule)),
+                "cors_origin_reflect" => Box::pin(async move {
+                    check_cors_reflect(client, base_url, rule)
+                        .await
+                        .into_iter()
+                        .collect()
+                }),
+                "open_redirect_probe" => Box::pin(async move {
+                    check_open_redirect(client, base_url, crawled_urls, rule)
+                        .await
+                        .into_iter()
+                        .collect()
+                }),
+                "sql_error_probe" => Box::pin(check_sql_error_probe(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                "reflected_xss_probe" => Box::pin(check_reflected_xss(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                "path_traversal_probe" => Box::pin(check_path_traversal(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                "ssrf_probe" => Box::pin(check_ssrf(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                "xxe_probe" => Box::pin(check_xxe(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                "idor_probe" => Box::pin(check_idor(client, crawled_urls, rule, max_body_bytes)),
+                "rate_limit_probe" => {
+                    Box::pin(check_rate_limiting(client, base_url, crawled_urls, rule))
+                }
+                "cmd_injection_probe" => Box::pin(check_cmd_injection(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                "ssti_probe" => Box::pin(check_ssti(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                "stored_xss_probe" => Box::pin(check_stored_xss(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    form_actions,
+                    rule,
+                    max_body_bytes,
+                )),
+                "jwt_weak_probe" => Box::pin(check_jwt_weak(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                "graphql_probe" => {
+                    Box::pin(check_graphql(client, base_url, rule, max_body_bytes))
+                }
+                "backup_file_probe" => {
+                    Box::pin(check_backup_files(client, base_url, rule, max_body_bytes))
+                }
+                "nosql_inject_probe" => Box::pin(check_nosql_inject(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                "crlf_inject_probe" => {
+                    Box::pin(check_crlf_inject(client, base_url, crawled_urls, rule))
+                }
+                "host_header_inject_probe" => Box::pin(check_host_header_inject(
+                    client,
+                    base_url,
+                    rule,
+                    max_body_bytes,
+                )),
+                "ssi_inject_probe" => Box::pin(check_ssi_inject(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                "ldap_inject_probe" => Box::pin(check_ldap_inject(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                "default_creds_probe" => {
+                    Box::pin(check_default_creds(client, base_url, rule, max_body_bytes))
+                }
+                "el_inject_probe" => Box::pin(check_el_inject(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                "cors_null_probe" => {
+                    Box::pin(check_cors_null_active(client, base_url, crawled_urls, rule))
+                }
+                "verb_tamper_probe" => {
+                    Box::pin(check_verb_tamper(client, base_url, crawled_urls, rule))
+                }
+                "file_upload_probe" => Box::pin(check_file_upload(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    form_actions,
+                    rule,
+                    max_body_bytes,
+                )),
+                "prototype_pollution_probe" => Box::pin(check_prototype_pollution(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                "http_smuggling_probe" => Box::pin(check_http_smuggling(client, base_url, rule)),
+                "path_auth_bypass_probe" => {
+                    Box::pin(check_path_auth_bypass(client, base_url, rule, max_body_bytes))
+                }
+                "mass_assignment_probe" => Box::pin(check_mass_assignment(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    form_actions,
+                    rule,
+                    max_body_bytes,
+                )),
+                "jwt_role_tamper_probe" => Box::pin(check_jwt_role_tamper(
+                    client,
+                    base_url,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )),
+                _ => Box::pin(std::future::ready(vec![])),
+            }
+        })
+        .collect();
+
+    futures::future::join_all(check_futs)
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
 }
+
+
 
 async fn check_well_known_exposures(
     client: &Client,
