@@ -1,0 +1,1419 @@
+{
+  "name": "RuleScan Baseline",
+  "version": "0.5.0",
+  "rules": [
+    {
+      "id": "RS-HEADER-CSP",
+      "title": "Missing Content Security Policy",
+      "enabled": true,
+      "mode": "passive",
+      "check": "missing_header",
+      "severity": "medium",
+      "confidence": "high",
+      "params": { "header": "content-security-policy" },
+      "remediation": "Deploy a Content-Security-Policy header scoped to required origins. Start with report-only mode, then enforce. Minimum: default-src 'self'.",
+      "references": [
+        "https://owasp.org/www-project-secure-headers/",
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP",
+        "https://cwe.mitre.org/data/definitions/79.html"
+      ]
+    },
+    {
+      "id": "RS-HEADER-XFO",
+      "title": "Missing Clickjacking Protection",
+      "enabled": true,
+      "mode": "passive",
+      "check": "missing_header",
+      "severity": "medium",
+      "confidence": "high",
+      "params": { "header": "x-frame-options" },
+      "remediation": "Set X-Frame-Options: DENY or SAMEORIGIN, or use frame-ancestors in Content-Security-Policy.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Frame-Options",
+        "https://owasp.org/www-community/attacks/Clickjacking",
+        "https://cwe.mitre.org/data/definitions/1021.html"
+      ]
+    },
+    {
+      "id": "RS-HEADER-XCTO",
+      "title": "Missing X-Content-Type-Options Header",
+      "enabled": true,
+      "mode": "passive",
+      "check": "missing_header",
+      "severity": "low",
+      "confidence": "high",
+      "params": { "header": "x-content-type-options" },
+      "remediation": "Set X-Content-Type-Options: nosniff on all responses.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Content-Type-Options",
+        "https://owasp.org/www-project-secure-headers/"
+      ]
+    },
+    {
+      "id": "RS-HEADER-HSTS",
+      "title": "Missing HTTP Strict Transport Security",
+      "enabled": true,
+      "mode": "passive",
+      "check": "missing_header",
+      "severity": "medium",
+      "confidence": "high",
+      "params": { "header": "strict-transport-security", "onlyHttps": true },
+      "remediation": "Add: Strict-Transport-Security: max-age=63072000; includeSubDomains; preload",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security",
+        "https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html"
+      ]
+    },
+    {
+      "id": "RS-HEADER-REFERRER",
+      "title": "Missing Referrer Policy",
+      "enabled": true,
+      "mode": "passive",
+      "check": "missing_header",
+      "severity": "low",
+      "confidence": "high",
+      "params": { "header": "referrer-policy" },
+      "remediation": "Set Referrer-Policy: strict-origin-when-cross-origin or no-referrer.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy"
+      ]
+    },
+    {
+      "id": "RS-HEADER-PERMISSIONS",
+      "title": "Missing Permissions Policy",
+      "enabled": true,
+      "mode": "passive",
+      "check": "missing_header",
+      "severity": "low",
+      "confidence": "medium",
+      "params": { "header": "permissions-policy" },
+      "remediation": "Set Permissions-Policy to disable unused browser features (camera, mic, geolocation).",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Permissions-Policy"
+      ]
+    },
+    {
+      "id": "RS-HEADER-COEP",
+      "title": "Missing Cross-Origin-Embedder-Policy",
+      "enabled": true,
+      "mode": "passive",
+      "check": "missing_header",
+      "severity": "low",
+      "confidence": "low",
+      "params": { "header": "cross-origin-embedder-policy" },
+      "remediation": "Set Cross-Origin-Embedder-Policy: require-corp to enable process isolation (Spectre mitigations).",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cross-Origin-Embedder-Policy"
+      ]
+    },
+    {
+      "id": "RS-HEADER-COOP",
+      "title": "Missing Cross-Origin-Opener-Policy",
+      "enabled": true,
+      "mode": "passive",
+      "check": "missing_header",
+      "severity": "low",
+      "confidence": "low",
+      "params": { "header": "cross-origin-opener-policy" },
+      "remediation": "Set Cross-Origin-Opener-Policy: same-origin to isolate the browsing context.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cross-Origin-Opener-Policy"
+      ]
+    },
+    {
+      "id": "RS-DISCLOSE-SERVER",
+      "title": "Server Version Disclosure",
+      "enabled": true,
+      "mode": "passive",
+      "check": "server_header",
+      "severity": "info",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Configure the web server to suppress version tokens from the Server response header.",
+      "references": [
+        "https://owasp.org/www-project-secure-headers/",
+        "https://cwe.mitre.org/data/definitions/200.html"
+      ]
+    },
+    {
+      "id": "RS-DISCLOSE-POWERED",
+      "title": "Framework Version Disclosure via X-Powered-By",
+      "enabled": true,
+      "mode": "passive",
+      "check": "powered_by_header",
+      "severity": "low",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Remove X-Powered-By. PHP: expose_php=Off. Express: app.disable('x-powered-by').",
+      "references": [
+        "https://owasp.org/www-project-secure-headers/"
+      ]
+    },
+    {
+      "id": "RS-DISCLOSE-ASPNET",
+      "title": "ASP.NET Version Disclosure",
+      "enabled": true,
+      "mode": "passive",
+      "check": "disclose_header",
+      "severity": "low",
+      "confidence": "high",
+      "params": { "header": "x-aspnet-version" },
+      "remediation": "Add <httpRuntime enableVersionHeader='false'/> in web.config and remove X-AspNet-Version from IIS custom headers.",
+      "references": [
+        "https://owasp.org/www-project-secure-headers/",
+        "https://cwe.mitre.org/data/definitions/200.html"
+      ]
+    },
+    {
+      "id": "RS-DISCLOSE-ASPNETMVC",
+      "title": "ASP.NET MVC Version Disclosure",
+      "enabled": true,
+      "mode": "passive",
+      "check": "disclose_header",
+      "severity": "low",
+      "confidence": "high",
+      "params": { "header": "x-aspnetmvc-version" },
+      "remediation": "In Global.asax Application_Start: MvcHandler.DisableMvcResponseHeader = true;",
+      "references": [
+        "https://owasp.org/www-project-secure-headers/"
+      ]
+    },
+    {
+      "id": "RS-DISCLOSE-BACKEND",
+      "title": "Internal Backend Server Hostname Disclosed",
+      "enabled": true,
+      "mode": "passive",
+      "check": "disclose_header",
+      "severity": "low",
+      "confidence": "high",
+      "params": { "header": "x-backend-server" },
+      "remediation": "Remove X-Backend-Server from load balancer and proxy responses to prevent internal topology disclosure.",
+      "references": [
+        "https://cwe.mitre.org/data/definitions/200.html"
+      ]
+    },
+    {
+      "id": "RS-DISCLOSE-DEBUG-TOKEN",
+      "title": "Symfony Profiler Debug Token Exposed",
+      "enabled": true,
+      "mode": "passive",
+      "check": "disclose_header",
+      "severity": "medium",
+      "confidence": "high",
+      "params": { "header": "x-debug-token" },
+      "remediation": "Disable Symfony Profiler in production: framework.profiler.enabled: false",
+      "references": [
+        "https://symfony.com/doc/current/profiler.html"
+      ]
+    },
+    {
+      "id": "RS-DISCLOSE-CHROMELOGGER",
+      "title": "ChromeLogger Debug Data in Response Header",
+      "enabled": true,
+      "mode": "passive",
+      "check": "disclose_header",
+      "severity": "medium",
+      "confidence": "high",
+      "params": { "header": "x-chromelogger-data" },
+      "remediation": "Disable ChromeLogger in production. This header exposes server-side logs and variable values to any browser.",
+      "references": [
+        "https://craig.is/writing/chrome-logger"
+      ]
+    },
+    {
+      "id": "RS-CORS-WILDCARD",
+      "title": "CORS Wildcard Origin Policy",
+      "enabled": true,
+      "mode": "passive",
+      "check": "cors_wildcard",
+      "severity": "medium",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Restrict Access-Control-Allow-Origin to an explicit allowlist. Never combine * with Access-Control-Allow-Credentials: true.",
+      "references": [
+        "https://owasp.org/www-community/attacks/CORS_OriginHeaderScrutiny",
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS",
+        "https://cwe.mitre.org/data/definitions/942.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/CORS%20Misconfiguration/"
+      ]
+    },
+    {
+      "id": "RS-COOKIE-FLAGS",
+      "title": "Cookie Missing Security Attributes",
+      "enabled": true,
+      "mode": "passive",
+      "check": "missing_cookie_flag",
+      "severity": "medium",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Set HttpOnly, Secure (on HTTPS), and SameSite=Lax (or Strict) on all session and auth cookies.",
+      "references": [
+        "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/1004.html"
+      ]
+    },
+    {
+      "id": "RS-SESSION-URL",
+      "title": "Session Identifier Transmitted in URL",
+      "enabled": true,
+      "mode": "passive",
+      "check": "session_in_url",
+      "severity": "medium",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Never transmit session tokens in URLs. Use HttpOnly cookies. Session IDs in URLs are visible in logs, Referer headers, and browser history.",
+      "references": [
+        "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/598.html"
+      ]
+    },
+    {
+      "id": "RS-CACHE-SENSITIVE",
+      "title": "Sensitive Page Missing Cache-Control: no-store",
+      "enabled": true,
+      "mode": "passive",
+      "check": "cache_no_store_missing",
+      "severity": "low",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "Add Cache-Control: no-store, private on authenticated or sensitive pages to prevent proxy/browser caching.",
+      "references": [
+        "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/524.html"
+      ]
+    },
+    {
+      "id": "RS-FORM-CSRF",
+      "title": "POST Form Without CSRF Token",
+      "enabled": true,
+      "mode": "passive",
+      "check": "form_missing_csrf",
+      "severity": "medium",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "Add cryptographically random, server-validated CSRF tokens to all state-changing forms. Alternatively use SameSite=Strict cookies.",
+      "references": [
+        "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/352.html"
+      ]
+    },
+    {
+      "id": "RS-FORM-PASSWORD-HTTP",
+      "title": "Password Form Served Over HTTP",
+      "enabled": true,
+      "mode": "passive",
+      "check": "password_over_http",
+      "severity": "high",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Serve all login and password forms exclusively over HTTPS. Redirect all HTTP to HTTPS.",
+      "references": [
+        "https://owasp.org/www-project-top-ten/",
+        "https://cwe.mitre.org/data/definitions/319.html"
+      ]
+    },
+    {
+      "id": "RS-MIXED-CONTENT",
+      "title": "Mixed Content: HTTP Asset on HTTPS Page",
+      "enabled": true,
+      "mode": "passive",
+      "check": "mixed_content",
+      "severity": "medium",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "Load all scripts, stylesheets, images, and frames over HTTPS on HTTPS pages.",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content",
+        "https://cwe.mitre.org/data/definitions/311.html"
+      ]
+    },
+    {
+      "id": "RS-INFO-ERRORS",
+      "title": "Application Error or Debug Information Disclosed",
+      "enabled": true,
+      "mode": "passive",
+      "check": "information_disclosure",
+      "severity": "medium",
+      "confidence": "medium",
+      "params": {
+        "patterns": [
+          "traceback",
+          "stack trace",
+          "stacktrace",
+          "fatal error:",
+          "exception in thread",
+          "unhandledexception",
+          "error occurred in",
+          "application exception",
+          "at line ",
+          "line number:",
+          "mysql_error(",
+          "pg::syntaxerror",
+          "sqlexception",
+          "syntax error near",
+          "parse error on",
+          "undefined method",
+          "nullpointerexception",
+          "whoops!",
+          "laravel.log",
+          "debug = true",
+          "app_debug=true",
+          "warning: include",
+          "warning: require",
+          "failed to open stream",
+          "call to a member function",
+          "php fatal error",
+          "microsoft ole db provider",
+          "error in your sql syntax",
+          "invalid query",
+          "supplied argument is not a valid mysql",
+          "you have an error in your sql syntax"
+        ]
+      },
+      "remediation": "Disable verbose error output in production (APP_DEBUG=false). Log errors server-side only. Return generic error pages to clients.",
+      "references": [
+        "https://owasp.org/www-project-top-ten/",
+        "https://cwe.mitre.org/data/definitions/209.html"
+      ]
+    },
+    {
+      "id": "RS-INFO-SECRETS",
+      "title": "Potential Secret or Credential Pattern in Response",
+      "enabled": true,
+      "mode": "passive",
+      "check": "information_disclosure",
+      "severity": "high",
+      "confidence": "medium",
+      "params": {
+        "patterns": [
+          "-----begin rsa private key",
+          "-----begin ec private key",
+          "-----begin dsa private key",
+          "-----begin openssh private key",
+          "-----begin pgp private key",
+          "aws_secret_access_key",
+          "api_secret=",
+          "client_secret=",
+          "access_token=",
+          "auth_token=",
+          "database_url=",
+          "db_password=",
+          "db_pass=",
+          "mysql://root",
+          "postgresql://",
+          "mongodb+srv://",
+          "redis://:@",
+          "github_token",
+          "ghp_",
+          "glpat-",
+          "xoxb-",
+          "xoxs-",
+          "secret_key_base",
+          "devise_secret_key"
+        ]
+      },
+      "remediation": "Remove all credentials, API keys, and private key material from HTTP responses. Rotate any exposed secrets immediately.",
+      "references": [
+        "https://owasp.org/www-project-top-ten/",
+        "https://cwe.mitre.org/data/definitions/312.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/API%20Key%20Leaks/"
+      ]
+    },
+    {
+      "id": "RS-INFO-PRIVATE-IP",
+      "title": "Internal IP Address Disclosed in Response",
+      "enabled": true,
+      "mode": "passive",
+      "check": "private_ip_disclosure",
+      "severity": "low",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "Prevent server-side code from rendering internal IPs. Configure proxies to strip internal routing headers (X-Forwarded-For, X-Real-IP).",
+      "references": [
+        "https://cwe.mitre.org/data/definitions/200.html"
+      ]
+    },
+    {
+      "id": "RS-CONTENT-COMMENT",
+      "title": "Sensitive Information in HTML Comment",
+      "enabled": true,
+      "mode": "passive",
+      "check": "html_comment",
+      "severity": "low",
+      "confidence": "medium",
+      "params": {
+        "patterns": [
+          "password",
+          "passwd",
+          "api_key",
+          "apikey",
+          "secret",
+          "token",
+          "admin",
+          "todo",
+          "fixme",
+          "hack",
+          "remove this",
+          "dont deploy",
+          "debug",
+          "test user",
+          "username:",
+          "credentials",
+          "database",
+          "private",
+          "internal only"
+        ]
+      },
+      "remediation": "Remove developer and debug comments from production HTML. Use build-time comment stripping (e.g. html-minifier, webpack optimization).",
+      "references": [
+        "https://cwe.mitre.org/data/definitions/615.html"
+      ]
+    },
+    {
+      "id": "RS-DIR-LISTING",
+      "title": "Directory Listing Exposed",
+      "enabled": true,
+      "mode": "passive",
+      "check": "directory_listing",
+      "severity": "medium",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "Disable directory indexes: Apache: Options -Indexes. Nginx: autoindex off. Deploy explicit index files.",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://cwe.mitre.org/data/definitions/548.html"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-FILES-VCS",
+      "title": "Version Control Artifacts Exposed",
+      "enabled": true,
+      "mode": "active",
+      "check": "well_known_exposure",
+      "severity": "high",
+      "confidence": "medium",
+      "params": {
+        "paths": [
+          "/.git/config",
+          "/.git/HEAD",
+          "/.git/COMMIT_EDITMSG",
+          "/.git/index",
+          "/.git/packed-refs",
+          "/.git/refs/heads/main",
+          "/.git/refs/heads/master",
+          "/.git/logs/HEAD",
+          "/.svn/entries",
+          "/.svn/wc.db",
+          "/.svn/all-wcprops",
+          "/.hg/hgrc",
+          "/.hg/store/00manifest.i",
+          "/.bzr/branch/format",
+          "/.bzr/repository/format",
+          "/CVS/Root",
+          "/CVS/Entries"
+        ]
+      },
+      "remediation": "Block web access to .git, .svn, .hg, .bzr directories at the web server level. Verify: curl -sw '%{http_code}' https://TARGET/.git/config",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://cwe.mitre.org/data/definitions/538.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/Insecure%20Source%20Code%20Management/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-FILES-ENV",
+      "title": "Environment or Configuration File Exposed",
+      "enabled": true,
+      "mode": "active",
+      "check": "well_known_exposure",
+      "severity": "critical",
+      "confidence": "medium",
+      "params": {
+        "paths": [
+          "/.env",
+          "/.env.local",
+          "/.env.development",
+          "/.env.production",
+          "/.env.staging",
+          "/.env.test",
+          "/.env.bak",
+          "/.env.backup",
+          "/.env.old",
+          "/.env.example",
+          "/config.php",
+          "/config.php.bak",
+          "/config.php.old",
+          "/configuration.php",
+          "/wp-config.php",
+          "/wp-config.php.bak",
+          "/wp-config.php.old",
+          "/settings.php",
+          "/application.yml",
+          "/application.yaml",
+          "/application.properties",
+          "/config/database.yml",
+          "/config/secrets.yml",
+          "/config/application.yml",
+          "/database.yml",
+          "/local_settings.py",
+          "/config.yml",
+          "/config.yaml",
+          "/.npmrc",
+          "/.pypirc",
+          "/app/config/parameters.yml",
+          "/app/config/security.yml",
+          "/.htpasswd"
+        ]
+      },
+      "remediation": "Move all configuration files outside the web root. Block direct web access. Never commit secrets to VCS.",
+      "references": [
+        "https://owasp.org/www-project-top-ten/",
+        "https://cwe.mitre.org/data/definitions/312.html"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-FILES-BACKUP",
+      "title": "Backup or Database Dump Exposed",
+      "enabled": true,
+      "mode": "active",
+      "check": "well_known_exposure",
+      "severity": "critical",
+      "confidence": "medium",
+      "params": {
+        "paths": [
+          "/backup.zip",
+          "/backup.tar.gz",
+          "/backup.tar",
+          "/backup.tgz",
+          "/backup.sql",
+          "/backup.sql.gz",
+          "/backup.gz",
+          "/site.zip",
+          "/site.tar.gz",
+          "/www.zip",
+          "/public_html.zip",
+          "/htdocs.zip",
+          "/web.zip",
+          "/app.zip",
+          "/db.sql",
+          "/db.sql.gz",
+          "/database.sql",
+          "/database.sql.gz",
+          "/dump.sql",
+          "/data.sql",
+          "/mysql.sql",
+          "/db_backup.sql",
+          "/backup/db.sql",
+          "/backup/database.sql",
+          "/backups/latest.sql",
+          "/index.php.bak",
+          "/index.php.old",
+          "/index.bak",
+          "/index.old",
+          "/index.html.bak",
+          "/config.php.bak",
+          "/config.php.orig",
+          "/wp-config.php.bak"
+        ]
+      },
+      "remediation": "Store backups outside the web root or in private cloud storage. Delete temporary backup files after use.",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://cwe.mitre.org/data/definitions/530.html"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-FILES-DEBUG",
+      "title": "Debug Page or Admin Tool Exposed",
+      "enabled": true,
+      "mode": "active",
+      "check": "well_known_exposure",
+      "severity": "high",
+      "confidence": "medium",
+      "params": {
+        "paths": [
+          "/phpinfo.php",
+          "/info.php",
+          "/test.php",
+          "/debug.php",
+          "/php.php",
+          "/i.php",
+          "/phpmyadmin/",
+          "/phpMyAdmin/",
+          "/pma/",
+          "/mysql/",
+          "/adminer.php",
+          "/adminer/",
+          "/dbadmin/",
+          "/myadmin/",
+          "/mysqladmin/",
+          "/console",
+          "/console/",
+          "/admin/",
+          "/administrator/",
+          "/wp-admin/",
+          "/wp-login.php",
+          "/joomla/administrator/",
+          "/_profiler",
+          "/_profiler/phpinfo",
+          "/telescope",
+          "/telescope/requests",
+          "/horizon",
+          "/horizon/dashboard",
+          "/web-console/",
+          "/manager/html",
+          "/host-manager/html"
+        ]
+      },
+      "remediation": "Remove debug and admin tools from production. If required, restrict by IP or strong authentication.",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://cwe.mitre.org/data/definitions/489.html"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-FILES-LOG",
+      "title": "Log File Accessible via Web",
+      "enabled": true,
+      "mode": "active",
+      "check": "well_known_exposure",
+      "severity": "high",
+      "confidence": "medium",
+      "params": {
+        "paths": [
+          "/error.log",
+          "/errors.log",
+          "/debug.log",
+          "/access.log",
+          "/application.log",
+          "/app.log",
+          "/server.log",
+          "/laravel.log",
+          "/storage/logs/laravel.log",
+          "/logs/laravel.log",
+          "/logs/error.log",
+          "/logs/debug.log",
+          "/log/error.log",
+          "/log/debug.log",
+          "/log/app.log",
+          "/wp-content/debug.log",
+          "/logs/access.log",
+          "/logs/application.log"
+        ]
+      },
+      "remediation": "Store logs outside the web root. Block /logs and /log directories at the web server level.",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://cwe.mitre.org/data/definitions/532.html"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-FILES-FRAMEWORK",
+      "title": "Framework Management Endpoint or Config Exposed",
+      "enabled": true,
+      "mode": "active",
+      "check": "well_known_exposure",
+      "severity": "high",
+      "confidence": "medium",
+      "params": {
+        "paths": [
+          "/.htaccess",
+          "/web.config",
+          "/elmah.axd",
+          "/trace.axd",
+          "/actuator",
+          "/actuator/env",
+          "/actuator/info",
+          "/actuator/loggers",
+          "/actuator/mappings",
+          "/actuator/metrics",
+          "/actuator/beans",
+          "/actuator/configprops",
+          "/actuator/threaddump",
+          "/actuator/heapdump",
+          "/actuator/shutdown",
+          "/actuator/httptrace",
+          "/crossdomain.xml",
+          "/clientaccesspolicy.xml",
+          "/WEB-INF/web.xml",
+          "/META-INF/MANIFEST.MF",
+          "/server-status",
+          "/nginx_status",
+          "/status",
+          "/monitoring",
+          "/metrics",
+          "/env",
+          "/info"
+        ]
+      },
+      "remediation": "Restrict management endpoints by IP or authentication. Never expose actuator/heapdump, /env, or server status to the internet.",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://cwe.mitre.org/data/definitions/497.html"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-FILES-API",
+      "title": "API Documentation or Schema Exposed",
+      "enabled": true,
+      "mode": "active",
+      "check": "well_known_exposure",
+      "severity": "medium",
+      "confidence": "medium",
+      "params": {
+        "paths": [
+          "/swagger",
+          "/swagger/",
+          "/swagger-ui",
+          "/swagger-ui/",
+          "/swagger-ui.html",
+          "/swagger.json",
+          "/swagger.yaml",
+          "/swagger.yml",
+          "/api-docs",
+          "/api-docs/",
+          "/v1/api-docs",
+          "/v2/api-docs",
+          "/v3/api-docs",
+          "/api/v1/swagger.json",
+          "/api/v2/swagger.json",
+          "/openapi.json",
+          "/openapi.yaml",
+          "/openapi.yml",
+          "/graphql",
+          "/graphiql",
+          "/api/graphql",
+          "/api/schema",
+          "/api/explorer",
+          "/redoc",
+          "/docs",
+          "/api/docs"
+        ]
+      },
+      "remediation": "Restrict API documentation in production. Ensure docs do not expose internal implementation details or admin-only endpoints.",
+      "references": [
+        "https://owasp.org/www-project-api-security/",
+        "https://cwe.mitre.org/data/definitions/200.html"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-FILES-SOURCE",
+      "title": "Source Code or Build Artifact Exposed",
+      "enabled": true,
+      "mode": "active",
+      "check": "well_known_exposure",
+      "severity": "medium",
+      "confidence": "medium",
+      "params": {
+        "paths": [
+          "/composer.json",
+          "/composer.lock",
+          "/package.json",
+          "/package-lock.json",
+          "/yarn.lock",
+          "/Gemfile",
+          "/Gemfile.lock",
+          "/requirements.txt",
+          "/Pipfile",
+          "/Pipfile.lock",
+          "/pom.xml",
+          "/build.gradle",
+          "/Dockerfile",
+          "/docker-compose.yml",
+          "/docker-compose.yaml",
+          "/.travis.yml",
+          "/.circleci/config.yml",
+          "/.gitlab-ci.yml",
+          "/Jenkinsfile",
+          "/bitbucket-pipelines.yml",
+          "/Makefile",
+          "/.DS_Store",
+          "/README.md",
+          "/CHANGELOG.md",
+          "/INSTALL.md"
+        ]
+      },
+      "remediation": "Block web access to build manifests and CI/CD configs. These files reveal technology stack and dependency versions.",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/Insecure%20Source%20Code%20Management/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-FILES-KEYS",
+      "title": "Private Key or Certificate File Exposed",
+      "enabled": true,
+      "mode": "active",
+      "check": "well_known_exposure",
+      "severity": "critical",
+      "confidence": "high",
+      "params": {
+        "paths": [
+          "/id_rsa",
+          "/id_ecdsa",
+          "/id_ed25519",
+          "/id_dsa",
+          "/.ssh/id_rsa",
+          "/.ssh/id_ecdsa",
+          "/.ssh/authorized_keys",
+          "/server.key",
+          "/server.pem",
+          "/private.key",
+          "/private.pem",
+          "/ssl.key",
+          "/ssl.pem",
+          "/cert.pem",
+          "/cert.key",
+          "/domain.key",
+          "/domain.pem",
+          "/tls.key",
+          "/client.key",
+          "/ca.key",
+          "/ca.pem",
+          "/privkey.pem",
+          "/privkey.key"
+        ]
+      },
+      "remediation": "Remove all private keys from the web root immediately. Rotate any keys that may have been exposed. Use a secrets manager.",
+      "references": [
+        "https://cwe.mitre.org/data/definitions/312.html",
+        "https://owasp.org/www-project-top-ten/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-TRACE",
+      "title": "Dangerous HTTP Methods Enabled (TRACE/PUT/DELETE)",
+      "enabled": true,
+      "mode": "active",
+      "check": "http_method_probe",
+      "severity": "medium",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Disable TRACE (TraceEnable Off in Apache). Restrict allowed HTTP methods to only those required by the application.",
+      "references": [
+        "https://owasp.org/www-community/attacks/Cross_Site_Tracing",
+        "https://cwe.mitre.org/data/definitions/16.html"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-CORS-REFLECT",
+      "title": "CORS Arbitrary Origin Reflection",
+      "enabled": true,
+      "mode": "active",
+      "check": "cors_origin_reflect",
+      "severity": "high",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Validate the Origin header against a strict server-side allowlist. Never reflect the Origin value into ACAO without validation.",
+      "references": [
+        "https://portswigger.net/web-security/cors",
+        "https://owasp.org/www-community/attacks/CORS_OriginHeaderScrutiny",
+        "https://cwe.mitre.org/data/definitions/942.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/CORS%20Misconfiguration/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-OPEN-REDIRECT",
+      "title": "Open Redirect via URL Parameter",
+      "enabled": true,
+      "mode": "active",
+      "check": "open_redirect_probe",
+      "severity": "medium",
+      "confidence": "medium",
+      "params": {
+        "params": [
+          "next", "url", "redirect", "return", "returnTo", "goto",
+          "dest", "destination", "redirect_uri", "callback", "rurl",
+          "target", "to", "link", "forward", "path", "continue",
+          "success_url", "cancel_url", "return_url", "redirect_url", "back"
+        ]
+      },
+      "remediation": "Validate redirect targets against an allowlist of trusted paths/origins. Reject external URLs in redirect parameters.",
+      "references": [
+        "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/601.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/Open%20Redirect/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-SQL-ERROR",
+      "title": "SQL Error Disclosure on Probe Input",
+      "enabled": true,
+      "mode": "active",
+      "check": "sql_error_probe",
+      "severity": "high",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "Use parameterized queries. Suppress database error messages in production. Return generic 500 pages with no SQL context.",
+      "references": [
+        "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/89.html",
+        "https://owasp.org/www-project-top-ten/",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/SQL%20Injection/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-RATE-LIMIT",
+      "title": "Missing Brute-Force / Rate Limiting Protection",
+      "enabled": true,
+      "mode": "active",
+      "check": "rate_limit_probe",
+      "severity": "medium",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Implement rate limiting on all authentication and sensitive endpoints. Return HTTP 429 with a Retry-After header after a threshold of failed attempts. Consider account lockout after repeated failures and CAPTCHA for login forms.",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/04-Authentication_Testing/03-Testing_for_Weak_Lock_Out_Mechanism",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/307.html"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-CMD-INJECT",
+      "title": "OS Command Injection",
+      "enabled": true,
+      "mode": "active",
+      "check": "cmd_injection_probe",
+      "severity": "critical",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Never pass user-supplied input to shell commands. Use language-native APIs instead (e.g. subprocess with a list argument in Python, ProcessBuilder in Java). If shell execution is unavoidable, use an allowlist for permitted values and never interpolate raw user input into the command string.",
+      "references": [
+        "https://owasp.org/www-community/attacks/Command_Injection",
+        "https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/78.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/Command%20Injection/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-SSTI",
+      "title": "Server-Side Template Injection (SSTI)",
+      "enabled": true,
+      "mode": "active",
+      "check": "ssti_probe",
+      "severity": "critical",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Never render user-supplied strings as templates. Pass user data as context variables, not as template source. Use sandboxed template evaluation if dynamic templates are required. Prefer logic-less templating engines (Mustache, Handlebars) over full-featured ones (Jinja2, Freemarker) where possible.",
+      "references": [
+        "https://portswigger.net/research/server-side-template-injection",
+        "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/07-Input_Validation_Testing/18-Testing_for_Server-Side_Template_Injection",
+        "https://cwe.mitre.org/data/definitions/94.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/Server%20Side%20Template%20Injection/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-STORED-XSS",
+      "title": "Stored Cross-Site Scripting (XSS)",
+      "enabled": true,
+      "mode": "active",
+      "check": "stored_xss_probe",
+      "severity": "high",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "HTML-encode all user-supplied content before rendering it in the browser, regardless of whether it was stored in the database. Use a Content Security Policy to restrict script execution. Sanitize rich-text input server-side with an allowlist HTML sanitizer (e.g. DOMPurify, Bleach).",
+      "references": [
+        "https://owasp.org/www-community/attacks/xss/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/79.html"
+      ]
+    },
+    {
+      "id": "RS-PASSIVE-SUBDOMAIN-TAKEOVER",
+      "title": "Subdomain Takeover",
+      "enabled": true,
+      "mode": "passive",
+      "check": "subdomain_takeover_detect",
+      "severity": "high",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Remove or update DNS CNAME records that point to deprovisioned cloud services. Claim the corresponding resource on the hosting provider before releasing the DNS record. Regularly audit DNS records for orphaned CNAME entries.",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/10-Test_for_Subdomain_Takeover",
+        "https://github.com/EdOverflow/can-i-take-over-xyz",
+        "https://cwe.mitre.org/data/definitions/350.html"
+      ]
+    },
+    {
+      "id": "RS-HDR-PERMISSIONS-POLICY",
+      "title": "Permissions-Policy Header Missing",
+      "enabled": true,
+      "mode": "passive",
+      "check": "missing_header",
+      "severity": "info",
+      "confidence": "high",
+      "params": {
+        "header": "Permissions-Policy"
+      },
+      "remediation": "Add a Permissions-Policy response header to restrict which browser features (camera, microphone, geolocation, payment, etc.) your pages are allowed to use. Example: Permissions-Policy: camera=(), microphone=(), geolocation=(self).",
+      "references": [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Permissions-Policy",
+        "https://w3c.github.io/webappsec-permissions-policy/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-IDOR",
+      "title": "Insecure Direct Object Reference (IDOR)",
+      "enabled": true,
+      "mode": "active",
+      "check": "idor_probe",
+      "severity": "high",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "Implement object-level authorization for every request. Verify that the authenticated user owns or has permission to access the requested resource before returning data. Use indirect references (UUIDs or opaque tokens) instead of sequential integer IDs where possible.",
+      "references": [
+        "https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/639.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/Insecure%20Direct%20Object%20References/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-XXE",
+      "title": "XML External Entity (XXE) Injection",
+      "enabled": true,
+      "mode": "active",
+      "check": "xxe_probe",
+      "severity": "critical",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Disable external entity processing in your XML parser (e.g. FEATURE_SECURE_PROCESSING in Java, libxml_disable_entity_loader() in PHP, XmlReaderSettings.DtdProcessing = DtdProcessing.Prohibit in .NET). Prefer JSON APIs over XML where possible.",
+      "references": [
+        "https://owasp.org/www-community/vulnerabilities/XML_External_Entity_(XXE)_Processing",
+        "https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/611.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/XXE%20Injection/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-PATH-TRAVERSAL",
+      "title": "Path Traversal / Local File Inclusion (LFI)",
+      "enabled": true,
+      "mode": "active",
+      "check": "path_traversal_probe",
+      "severity": "critical",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Never use user-supplied input to construct file paths. Use an allowlist of permitted filenames mapped to server-side constants. If dynamic paths are required, canonicalize the resolved path and assert it starts with the expected base directory before opening.",
+      "references": [
+        "https://owasp.org/www-community/attacks/Path_Traversal",
+        "https://cwe.mitre.org/data/definitions/22.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/Directory%20Traversal/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-SSRF",
+      "title": "Server-Side Request Forgery (SSRF)",
+      "enabled": true,
+      "mode": "active",
+      "check": "ssrf_probe",
+      "severity": "high",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "Validate and allowlist permitted URL schemes, hostnames, and ports before making server-side requests. Block requests to private IP ranges (RFC 1918), loopback, and cloud metadata endpoints (169.254.169.254). Use a dedicated egress proxy with a strict allowlist for outbound traffic.",
+      "references": [
+        "https://owasp.org/Top10/A10_2021-Server-Side_Request_Forgery_%28SSRF%29/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/918.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/Server%20Side%20Request%20Forgery/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-XSS-REFLECT",
+      "title": "Reflected Cross-Site Scripting (XSS)",
+      "enabled": true,
+      "mode": "active",
+      "check": "reflected_xss_probe",
+      "severity": "high",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "HTML-encode all user-supplied output in the correct context: use entity encoding for HTML body, attribute encoding for tag attributes, and JS escaping for script blocks. Use a templating engine that auto-escapes by default. Deploy Content-Security-Policy as defense-in-depth.",
+      "references": [
+        "https://owasp.org/www-community/attacks/xss/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/79.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/XSS%20Injection/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-ROBOTS",
+      "title": "robots.txt Reveals Sensitive Internal Paths",
+      "enabled": true,
+      "mode": "active",
+      "check": "robots_sensitive_paths",
+      "severity": "low",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "Do not rely on robots.txt for security. Protect sensitive routes with server-side authorization, not Disallow directives.",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://cwe.mitre.org/data/definitions/200.html"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-SECURITY-TXT",
+      "title": "Missing Security Disclosure Contact (security.txt)",
+      "enabled": true,
+      "mode": "active",
+      "check": "security_txt",
+      "severity": "info",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "Publish /.well-known/security.txt with a monitored Contact: field. See https://securitytxt.org/",
+      "references": [
+        "https://securitytxt.org/",
+        "https://www.rfc-editor.org/rfc/rfc9116"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-JWT-WEAK",
+      "title": "JWT Weak Signing / Algorithm Confusion",
+      "enabled": true,
+      "mode": "active",
+      "check": "jwt_weak_probe",
+      "severity": "critical",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Reject tokens with alg:none. Use asymmetric signing (RS256/ES256) for production. If using HS256, generate a cryptographically random secret of at least 256 bits — never use guessable strings. Validate the alg header against an explicit allowlist server-side.",
+      "references": [
+        "https://owasp.org/www-project-top-ten/",
+        "https://portswigger.net/web-security/jwt",
+        "https://cwe.mitre.org/data/definitions/347.html",
+        "https://auth0.com/blog/critical-vulnerabilities-in-json-web-token-libraries/"
+      ]
+    },
+    {
+      "id": "RS-ACTIVE-GRAPHQL",
+      "title": "GraphQL Introspection Enabled / Injection",
+      "enabled": true,
+      "mode": "active",
+      "check": "graphql_probe",
+      "severity": "medium",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Disable introspection in production environments. Implement query depth limiting, query cost analysis, and rate limiting. Validate all arguments server-side and use parameterised resolvers to prevent injection.",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://graphql.org/learn/introspection/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/GraphQL_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/200.html"
+      ]
+    },
+    {
+      "id": "RS-PASSIVE-JWT-IN-STORAGE",
+      "title": "JWT Stored in localStorage / sessionStorage",
+      "enabled": true,
+      "mode": "passive",
+      "check": "jwt_storage_detect",
+      "severity": "medium",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "Store JWTs in HttpOnly cookies to prevent JavaScript access. If you must use storage, ensure strict CSP and consider the XSS risk. Never store long-lived tokens in localStorage on pages that load third-party scripts.",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/522.html"
+      ]
+    },
+
+    { "id": "RS-PASSIVE-CSP-UNSAFE",
+      "title": "Content Security Policy Allows Unsafe Execution",
+      "enabled": true, "mode": "passive", "check": "csp_unsafe",
+      "severity": "high", "confidence": "high", "params": {},
+      "remediation": "Remove 'unsafe-inline' and 'unsafe-eval' from script-src and style-src. Replace data: sources with specific hashes or nonces. Use a strict-dynamic policy with nonces for inline scripts that must remain.",
+      "references": ["https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP","https://csp-evaluator.withgoogle.com/","https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html","https://cwe.mitre.org/data/definitions/1021.html"]
+    },
+
+    { "id": "RS-PASSIVE-SRI-MISSING",
+      "title": "Subresource Integrity (SRI) Missing on External Scripts",
+      "enabled": true, "mode": "passive", "check": "sri_missing",
+      "severity": "medium", "confidence": "high", "params": {},
+      "remediation": "Add integrity and crossorigin attributes to all <script> and <link> tags loading resources from external CDNs. Generate SRI hashes at https://www.srihash.org/.",
+      "references": ["https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity","https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Javascript_Management_Cheat_Sheet.html","https://cwe.mitre.org/data/definitions/829.html"]
+    },
+
+    { "id": "RS-PASSIVE-SOURCEMAP-EXPOSED",
+      "title": "JavaScript Source Map Publicly Accessible",
+      "enabled": true, "mode": "passive", "check": "sourcemap_exposed",
+      "severity": "medium", "confidence": "medium", "params": {},
+      "remediation": "Remove .map files from production deployments, or restrict access via server configuration. Source maps expose original source code, logic, and sensitive comments to attackers.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://cwe.mitre.org/data/definitions/540.html"]
+    },
+
+    { "id": "RS-PASSIVE-DEBUG-MODE",
+      "title": "Application Running in Debug / Development Mode",
+      "enabled": true, "mode": "passive", "check": "debug_mode",
+      "severity": "high", "confidence": "medium", "params": {},
+      "remediation": "Disable debug mode in all production environments. Remove X-Debug-Token, X-DebugKit headers, and profiler toolbars from production responses. Set DEBUG=False in Django, APP_DEBUG=false in Laravel.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://cwe.mitre.org/data/definitions/94.html","https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html"]
+    },
+
+    { "id": "RS-PASSIVE-CORS-NULL",
+      "title": "CORS Allows Null Origin",
+      "enabled": true, "mode": "passive", "check": "cors_null_passive",
+      "severity": "high", "confidence": "high", "params": {},
+      "remediation": "Never reflect or allowlist the 'null' origin. The null origin is sent by sandboxed iframes and local files, allowing any sandboxed page to bypass CORS restrictions.",
+      "references": ["https://portswigger.net/web-security/cors","https://owasp.org/www-project-web-security-testing-guide/","https://cwe.mitre.org/data/definitions/346.html"]
+    },
+
+    { "id": "RS-PASSIVE-EMAIL-DISCLOSURE",
+      "title": "Email Address Disclosed in Response",
+      "enabled": true, "mode": "passive", "check": "email_disclosure",
+      "severity": "info", "confidence": "medium", "params": {},
+      "remediation": "Avoid exposing internal email addresses in public-facing responses. Use obfuscated contact forms or role-based addresses (security@company.com) instead of personal addresses.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://cwe.mitre.org/data/definitions/200.html"]
+    },
+
+    { "id": "RS-PASSIVE-INTERNAL-PATH",
+      "title": "Internal Server Path Disclosed in Response",
+      "enabled": true, "mode": "passive", "check": "internal_path_disclosure",
+      "severity": "low", "confidence": "medium", "params": {},
+      "remediation": "Configure error handling to suppress internal file system paths. Use generic error pages in production. Enable custom error pages in your web server and application framework.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://cwe.mitre.org/data/definitions/200.html"]
+    },
+
+    { "id": "RS-PASSIVE-BACKUP-FILE",
+      "title": "Backup / Temporary File Accessible",
+      "enabled": true, "mode": "active", "check": "backup_file_probe",
+      "severity": "high", "confidence": "high", "params": {},
+      "remediation": "Remove backup and temporary files from web-accessible directories. Configure your deployment pipeline to exclude .bak, .old, .orig, ~, and editor swap files.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://cwe.mitre.org/data/definitions/530.html"]
+    },
+
+    { "id": "RS-ACTIVE-NOSQL-INJECT",
+      "title": "NoSQL Injection (MongoDB Operator Injection)",
+      "enabled": true, "mode": "active", "check": "nosql_inject_probe",
+      "severity": "critical", "confidence": "medium", "params": {},
+      "remediation": "Validate and sanitize all user input before passing to database queries. Use parameterised queries and ODM/ORM libraries. Reject or escape MongoDB operators ($gt, $ne, $where) in user-supplied values.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://cheatsheetseries.owasp.org/cheatsheets/Injection_Prevention_Cheat_Sheet.html","https://swisskyrepo.github.io/PayloadsAllTheThings/NoSQL%20Injection/","https://cwe.mitre.org/data/definitions/943.html"]
+    },
+
+    { "id": "RS-ACTIVE-CRLF-INJECT",
+      "title": "HTTP Response Splitting / CRLF Injection",
+      "enabled": true, "mode": "active", "check": "crlf_inject_probe",
+      "severity": "high", "confidence": "high", "params": {},
+      "remediation": "Sanitise all user input before inserting into HTTP response headers. Reject or strip \\r (CR) and \\n (LF) characters. Use framework-provided response APIs rather than manually building header strings.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Response_Splitting_Cheat_Sheet.html","https://cwe.mitre.org/data/definitions/113.html"]
+    },
+
+    { "id": "RS-ACTIVE-HOST-HEADER-INJECT",
+      "title": "Host Header Injection",
+      "enabled": true, "mode": "active", "check": "host_header_inject_probe",
+      "severity": "high", "confidence": "medium", "params": {},
+      "remediation": "Validate the Host header against a strict allowlist of expected values. Generate absolute URLs using a configured base URL, not the incoming Host header. This prevents password-reset poisoning and cache poisoning attacks.",
+      "references": ["https://portswigger.net/web-security/host-header","https://owasp.org/www-project-web-security-testing-guide/","https://cwe.mitre.org/data/definitions/20.html"]
+    },
+
+    { "id": "RS-ACTIVE-SSI-INJECT",
+      "title": "Server-Side Include (SSI) Injection",
+      "enabled": true, "mode": "active", "check": "ssi_inject_probe",
+      "severity": "critical", "confidence": "high", "params": {},
+      "remediation": "Disable SSI processing unless explicitly required. If SSI is needed, never include user-controlled content without strict sanitisation. Consider migrating to a templating engine with proper escaping.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://swisskyrepo.github.io/PayloadsAllTheThings/Server%20Side%20Include%20Injection/","https://cwe.mitre.org/data/definitions/97.html"]
+    },
+
+    { "id": "RS-ACTIVE-LDAP-INJECT",
+      "title": "LDAP Injection",
+      "enabled": true, "mode": "active", "check": "ldap_inject_probe",
+      "severity": "high", "confidence": "medium", "params": {},
+      "remediation": "Use parameterised LDAP queries. Escape special characters (, ), *, \\, NUL in all user-supplied values before incorporating them in LDAP filters. Use LDAP libraries that enforce safe query construction.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://cheatsheetseries.owasp.org/cheatsheets/LDAP_Injection_Prevention_Cheat_Sheet.html","https://swisskyrepo.github.io/PayloadsAllTheThings/LDAP%20Injection/","https://cwe.mitre.org/data/definitions/90.html"]
+    },
+
+    { "id": "RS-ACTIVE-DEFAULT-CREDS",
+      "title": "Default or Weak Credentials on Admin Interface",
+      "enabled": true, "mode": "active", "check": "default_creds_probe",
+      "severity": "critical", "confidence": "high", "params": {},
+      "remediation": "Change all default credentials immediately after installation. Enforce strong password policies. Restrict admin interfaces to specific IP ranges or VPN. Implement account lockout after failed attempts.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://cwe.mitre.org/data/definitions/1392.html","https://cwe.mitre.org/data/definitions/521.html"]
+    },
+
+    { "id": "RS-ACTIVE-EL-INJECT",
+      "title": "Expression Language Injection (Spring EL / JSP EL / FreeMarker)",
+      "enabled": true, "mode": "active", "check": "el_inject_probe",
+      "severity": "critical", "confidence": "high", "params": {},
+      "remediation": "Never pass user-controlled input into EL expression evaluators. Upgrade Spring framework to patched versions (Spring4Shell CVE-2022-22965). Use strict input validation and consider disabling EL evaluation in templates.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://swisskyrepo.github.io/PayloadsAllTheThings/Expression%20Language%20Injection/","https://nvd.nist.gov/vuln/detail/CVE-2022-22965","https://cwe.mitre.org/data/definitions/917.html"]
+    },
+
+    { "id": "RS-ACTIVE-CORS-NULL",
+      "title": "CORS Null Origin Accepted (Active Probe)",
+      "enabled": true, "mode": "active", "check": "cors_null_probe",
+      "severity": "high", "confidence": "high", "params": {},
+      "remediation": "Never reflect the null origin in Access-Control-Allow-Origin. Maintain an explicit allowlist of trusted origins and reject all others including null.",
+      "references": ["https://portswigger.net/web-security/cors","https://owasp.org/www-project-web-security-testing-guide/","https://cwe.mitre.org/data/definitions/346.html"]
+    },
+
+    { "id": "RS-ACTIVE-VERB-TAMPER",
+      "title": "HTTP Verb Tampering — Access Control Bypass",
+      "enabled": true, "mode": "active", "check": "verb_tamper_probe",
+      "severity": "high", "confidence": "medium", "params": {},
+      "remediation": "Enforce access controls at the application layer regardless of HTTP method. Do not implement access controls only in routing configuration based on method — validate authorization in each handler.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://swisskyrepo.github.io/PayloadsAllTheThings/HTTP%20Verb%20Tampering/","https://cwe.mitre.org/data/definitions/269.html"]
+    },
+
+    { "id": "RS-ACTIVE-FILE-UPLOAD",
+      "title": "Unrestricted File Upload — Executable Extension Accepted",
+      "enabled": true, "mode": "active", "check": "file_upload_probe",
+      "severity": "critical", "confidence": "high", "params": {},
+      "remediation": "Validate file type by content (magic bytes), not by extension. Maintain a strict allowlist of permitted MIME types. Store uploads outside the web root. Never execute uploaded files. Use a CDN or separate file server for user uploads.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html","https://swisskyrepo.github.io/PayloadsAllTheThings/Upload%20Insecure%20Files/","https://cwe.mitre.org/data/definitions/434.html"]
+    },
+
+    { "id": "RS-ACTIVE-PROTOTYPE-POLLUTION",
+      "title": "Client-Side Prototype Pollution",
+      "enabled": true, "mode": "active", "check": "prototype_pollution_probe",
+      "severity": "high", "confidence": "medium", "params": {},
+      "remediation": "Sanitise URL query string parameters before passing to library functions (e.g., jQuery.extend, lodash.merge). Use Object.create(null) for dictionaries that merge user input. Keep dependency libraries updated.",
+      "references": ["https://portswigger.net/web-security/prototype-pollution","https://swisskyrepo.github.io/PayloadsAllTheThings/Prototype%20Pollution/","https://cwe.mitre.org/data/definitions/915.html"]
+    },
+
+    { "id": "RS-ACTIVE-HTTP-SMUGGLING",
+      "title": "HTTP Request Smuggling (CL.0 / H2.TE Probe)",
+      "enabled": true, "mode": "active", "check": "http_smuggling_probe",
+      "severity": "critical", "confidence": "low", "params": {},
+      "remediation": "Normalise ambiguous requests at the edge (load balancer / reverse proxy). Upgrade to HTTP/2 end-to-end. Disable HTTP/1.1 keepalive where possible. Ensure frontend and backend agree on how to parse Content-Length and Transfer-Encoding headers.",
+      "references": ["https://portswigger.net/web-security/request-smuggling","https://cwe.mitre.org/data/definitions/444.html","https://owasp.org/www-project-web-security-testing-guide/"]
+    },
+
+    { "id": "RS-ACTIVE-PATH-AUTH-BYPASS",
+      "title": "Path-Based Authentication/Authorization Bypass",
+      "enabled": true, "mode": "active", "check": "path_auth_bypass_probe",
+      "severity": "critical", "confidence": "high", "params": {},
+      "remediation": "Enforce authorization at the application layer, not the routing layer. Normalize URL paths before access control checks. Use a centralized auth middleware. Never rely on path pattern matching alone (e.g., in Apache/Nginx config) — a semicolon, double slash, or case change can bypass it.",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/",
+        "https://cwe.mitre.org/data/definitions/285.html",
+        "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2021-41773"
+      ]
+    },
+
+    { "id": "RS-ACTIVE-MASS-ASSIGN",
+      "title": "Mass Assignment — Privilege Escalation via Injected Fields",
+      "enabled": true, "mode": "active", "check": "mass_assignment_probe",
+      "severity": "high", "confidence": "medium", "params": {},
+      "remediation": "Use an explicit allowlist (DTO / allowlist-based binding) for all user-supplied fields. Never bind raw request bodies directly to ORM models. Strip or reject fields like isAdmin, role, admin, permissions before processing. Implement field-level authorization checks.",
+      "references": [
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/915.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/Mass%20Assignment/"
+      ]
+    },
+
+    { "id": "RS-ACTIVE-JWT-ROLE-TAMPER",
+      "title": "JWT Role/Permission Claim Tampering",
+      "enabled": true, "mode": "active", "check": "jwt_role_tamper_probe",
+      "severity": "critical", "confidence": "medium", "params": {},
+      "remediation": "Always verify the JWT signature server-side using a strong secret or asymmetric key. Never trust JWT claims without signature validation. Do not accept alg:none tokens. Validate the 'role', 'permissions', and 'isAdmin' claims against a server-side source of truth (DB lookup), not just the token itself.",
+      "references": [
+        "https://portswigger.net/web-security/jwt",
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/269.html",
+        "https://swisskyrepo.github.io/PayloadsAllTheThings/JSON%20Web%20Token/"
+      ]
+    }
+  ]
+}

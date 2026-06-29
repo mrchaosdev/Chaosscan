@@ -1,0 +1,14 @@
+.git
+.claude
+node_modules
+frontend
+backend/target
+worker/target
+target
+.turbo
+*.log
+*.zip
+rulescan-report-*.json
+**/.env
+**/.env.local
+**/tsconfig.tsbuildinfo

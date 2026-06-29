@@ -1,0 +1,17 @@
+{
+  "name": "rulescan-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:frontend": "npm --prefix frontend run build",
+    "lint:frontend": "npm --prefix frontend run lint",
+    "dev:backend": "cargo run --manifest-path backend/Cargo.toml",
+    "dev:worker": "cargo run --manifest-path worker/Cargo.toml",
+    "check:backend": "cargo check --manifest-path backend/Cargo.toml",
+    "check:worker": "cargo check --manifest-path worker/Cargo.toml",
+    "check": "npm run check:backend && npm run check:worker && npm run lint:frontend && npm run build:frontend",
+    "docker:up": "docker compose up -d postgres redis",
+    "docker:full": "docker compose up --build"
+  }
+}

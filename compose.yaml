@@ -1,0 +1,111 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rulescan
+      POSTGRES_USER: rulescan
+      POSTGRES_PASSWORD: rulescan
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rulescan -d rulescan"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+
+  zap:
+    image: ghcr.io/zaproxy/zaproxy:stable
+    command:
+      - zap.sh
+      - -daemon
+      - -host
+      - 0.0.0.0
+      - -port
+      - "8080"
+      - -config
+      - api.disablekey=true
+      - -config
+      - api.addrs.addr.name=.*
+      - -config
+      - api.addrs.addr.regex=true
+    expose:
+      - "8080"
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: postgres://rulescan:rulescan@postgres:5432/rulescan
+      REDIS_URL: redis://redis:6379
+      RULESCAN_RULES_PATH: /app/rules/baseline.json
+      RULESCAN_INTERNAL_TOKEN: ${RULESCAN_INTERNAL_TOKEN:?set RULESCAN_INTERNAL_TOKEN in .env}
+      RULESCAN_ENV: ${RULESCAN_ENV:-production}
+      RULESCAN_MAX_PAGES_CAP: ${RULESCAN_MAX_PAGES_CAP:-500}
+      RULESCAN_TIMEOUT_SECS: ${RULESCAN_TIMEOUT_SECS:-15}
+      RULESCAN_MAX_BODY_BYTES: ${RULESCAN_MAX_BODY_BYTES:-2097152}
+      RULESCAN_STALE_JOB_SECS: ${RULESCAN_STALE_JOB_SECS:-1800}
+      RULESCAN_ZAP_API_URL: ${RULESCAN_ZAP_API_URL:-http://zap:8080}
+      RULESCAN_ZAP_MAX_MINUTES: ${RULESCAN_ZAP_MAX_MINUTES:-45}
+    ports:
+      - "127.0.0.1:5177:5177"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  worker:
+    build:
+      context: .
+      dockerfile: worker/Dockerfile
+    environment:
+      DATABASE_URL: postgres://rulescan:rulescan@postgres:5432/rulescan
+      REDIS_URL: redis://redis:6379
+      RULESCAN_RULES_PATH: /app/rules/baseline.json
+      RULESCAN_INTERNAL_TOKEN: ${RULESCAN_INTERNAL_TOKEN:?set RULESCAN_INTERNAL_TOKEN in .env}
+      RULESCAN_ENV: ${RULESCAN_ENV:-production}
+      RULESCAN_MAX_PAGES_CAP: ${RULESCAN_MAX_PAGES_CAP:-500}
+      RULESCAN_TIMEOUT_SECS: ${RULESCAN_TIMEOUT_SECS:-15}
+      RULESCAN_MAX_BODY_BYTES: ${RULESCAN_MAX_BODY_BYTES:-2097152}
+      RULESCAN_STALE_JOB_SECS: ${RULESCAN_STALE_JOB_SECS:-1800}
+      RULESCAN_ZAP_API_URL: ${RULESCAN_ZAP_API_URL:-http://zap:8080}
+      RULESCAN_ZAP_MAX_MINUTES: ${RULESCAN_ZAP_MAX_MINUTES:-45}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      zap:
+        condition: service_started
+
+  frontend:
+    build:
+      context: frontend
+      dockerfile: Dockerfile
+    environment:
+      RULESCAN_BACKEND_URL: http://backend:5177
+      REDIS_URL: redis://redis:6379
+      RULESCAN_ADMIN_USERNAME: ${RULESCAN_ADMIN_USERNAME:-admin}
+      RULESCAN_ADMIN_PASSWORD: ${RULESCAN_ADMIN_PASSWORD:?set RULESCAN_ADMIN_PASSWORD in .env}
+      RULESCAN_SESSION_SECRET: ${RULESCAN_SESSION_SECRET:?set RULESCAN_SESSION_SECRET in .env}
+      RULESCAN_INTERNAL_TOKEN: ${RULESCAN_INTERNAL_TOKEN:?set RULESCAN_INTERNAL_TOKEN in .env}
+      RULESCAN_COOKIE_SECURE: ${RULESCAN_COOKIE_SECURE:-false}
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  redis-data:
