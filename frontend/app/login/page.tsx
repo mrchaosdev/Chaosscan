@@ -44,8 +44,8 @@ function LoginForm() {
         <div className="loginBrand">
           <span className="loginBrandIcon"><ShieldCheck size={28} aria-hidden="true" /></span>
           <div>
-            <strong>RuleScan</strong>
-            <span>Authorized Assessment Workspace</span>
+            <strong>Chaos</strong>
+            <span>Web Security Scanner</span>
           </div>
         </div>
 

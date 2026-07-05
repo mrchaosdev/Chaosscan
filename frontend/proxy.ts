@@ -2,10 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 
 const COOKIE_NAME = "rulescan_session";
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Auth routes and static assets are always public
   if (
     pathname.startsWith("/login") ||
     pathname.startsWith("/api/auth") ||
@@ -16,7 +15,6 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // Check session cookie exists (full HMAC validation happens in API route handlers)
   const token = request.cookies.get(COOKIE_NAME)?.value;
   if (!token) {
     const loginUrl = new URL("/login", request.url);

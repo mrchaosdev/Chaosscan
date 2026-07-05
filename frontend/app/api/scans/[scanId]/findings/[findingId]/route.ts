@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { COOKIE_NAME, internalAuditHeaders, internalTokenHeader, verifySessionToken } from "@/lib/auth";
-
-const backendUrl = process.env.RULESCAN_BACKEND_URL ?? "http://127.0.0.1:5177";
+import { proxyBackend } from "@/lib/backend";
 
 export async function PATCH(
   request: NextRequest,
@@ -12,7 +11,7 @@ export async function PATCH(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const { scanId, findingId } = await params;
-  const response = await fetch(`${backendUrl}/api/scans/${scanId}/findings/${findingId}`, {
+  return proxyBackend(`/api/scans/${scanId}/findings/${findingId}`, {
     method: "PATCH",
     headers: {
       "content-type": request.headers.get("content-type") ?? "application/json",
@@ -20,11 +19,5 @@ export async function PATCH(
       ...internalAuditHeaders(token),
     },
     body: await request.text(),
-    cache: "no-store",
-  });
-  const payload = await response.text();
-  return new NextResponse(payload, {
-    status: response.status,
-    headers: { "content-type": response.headers.get("content-type") ?? "application/json" },
   });
 }

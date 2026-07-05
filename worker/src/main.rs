@@ -11,10 +11,18 @@ use rulescan_backend::{
 use tokio::time::{sleep, timeout};
 use tracing_subscriber::EnvFilter;
 
+enum ScanOutcome<T> {
+    Finished(T),
+    Canceled,
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info,sqlx::postgres::notice=warn".into()),
+        )
         .init();
 
     let config = AppConfig::from_env();
@@ -26,18 +34,45 @@ async fn main() -> Result<()> {
     let db = Database::connect(database_url).await?;
     db.migrate().await?;
 
-    let requeued = db.requeue_stale_running_jobs(config.stale_job_secs).await?;
+    let expired_running = db
+        .fail_stale_running_jobs(config.stale_job_secs, config.queued_job_stale_secs)
+        .await?;
+    let expired_queued = db
+        .fail_stale_queued_jobs(config.queued_job_stale_secs)
+        .await?;
     tracing::info!(
         poll_secs = config.worker_poll_secs,
         stale_secs = config.stale_job_secs,
+        queued_stale_secs = config.queued_job_stale_secs,
+        max_scan_secs = config.max_scan_secs,
+        active_rule_timeout_secs = config.active_rule_timeout_secs,
+        worker_engines = ?config.worker_engines,
         rules = rules.active_count(),
-        requeued,
+        expired_running,
+        expired_queued,
         "RuleScan worker started"
     );
 
     loop {
-        match db.claim_next_job().await? {
-            Some(job) => process_job(job, &config, &rules, &db).await?,
+        if let Err(error) = expire_stale_jobs(&db, &config).await {
+            tracing::warn!(error = %error, "failed to expire stale jobs");
+        }
+
+        match db.claim_next_job(&config.worker_engines).await? {
+            Some(job) => {
+                let scan_id = job.id;
+                if let Err(error) = process_job(job, &config, &rules, &db).await {
+                    let message = format!("Worker error: {error}");
+                    tracing::error!(scan_id = %scan_id, error = %error, "scan job worker error");
+                    if let Err(mark_error) = db.mark_failed(scan_id, &message).await {
+                        tracing::error!(
+                            scan_id = %scan_id,
+                            error = %mark_error,
+                            "failed to persist scan job worker error"
+                        );
+                    }
+                }
+            }
             None => sleep(Duration::from_secs(config.worker_poll_secs)).await,
         }
     }
@@ -65,9 +100,7 @@ async fn process_job(
         return Ok(());
     }
 
-    // Hard ceiling: active scans can make 500+ sequential HTTP requests; cap at 20 min.
-    let scan_secs = (config.stale_job_secs.saturating_sub(60).max(1200)) as u64;
-    let scan_limit = Duration::from_secs(scan_secs);
+    let scan_limit = Duration::from_secs(config.max_scan_secs.max(30));
     let scan_id = job.id;
     let target_url = job.target_url.clone();
     let options = job.options.clone();
@@ -88,12 +121,45 @@ async fn process_job(
         }
     };
 
-    match timeout(scan_limit, scan_future).await {
-        Ok(Ok(mut report)) => {
+    let cancel_future = wait_for_cancel(db.clone(), scan_id);
+    let run_future = async {
+        tokio::select! {
+            result = scan_future => ScanOutcome::Finished(result),
+            _ = cancel_future => ScanOutcome::Canceled,
+        }
+    };
+
+    match timeout(scan_limit, run_future).await {
+        Ok(ScanOutcome::Canceled) => {
+            db.cancel_scan(job.id, "Cancellation acknowledged by worker")
+                .await
+                .with_context(|| format!("failed to persist cancellation for job {}", job.id))?;
+            tracing::info!(scan_id = %job.id, "canceled scan job");
+        }
+        Ok(ScanOutcome::Finished(Ok(mut report))) => {
+            if db.is_scan_canceled(job.id).await? {
+                tracing::info!(scan_id = %job.id, "scan job finished after cancellation");
+                return Ok(());
+            }
             report.scan_id = Some(job.id.to_string());
             let pages = report.pages.len();
             let findings = report.findings.len();
-            db.complete_scan(&report).await?;
+            if let Err(error) = db.complete_scan(&report).await {
+                let message = format!("Failed to persist scan report: {error}");
+                db.mark_failed(job.id, &message).await.with_context(|| {
+                    format!("failed to persist completion error for job {}", job.id)
+                })?;
+                tracing::error!(
+                    scan_id = %job.id,
+                    error = %error,
+                    "failed to persist completed scan report"
+                );
+                return Ok(());
+            }
+            if db.is_scan_canceled(job.id).await? {
+                tracing::info!(scan_id = %job.id, "scan job persisted no-op after cancellation");
+                return Ok(());
+            }
             tracing::info!(
                 scan_id = %job.id,
                 pages,
@@ -101,7 +167,11 @@ async fn process_job(
                 "completed scan job"
             );
         }
-        Ok(Err(error)) => {
+        Ok(ScanOutcome::Finished(Err(error))) => {
+            if db.is_scan_canceled(job.id).await? {
+                tracing::info!(scan_id = %job.id, "scan job error after cancellation");
+                return Ok(());
+            }
             let message = error.to_string();
             db.mark_failed(job.id, &message)
                 .await
@@ -117,6 +187,34 @@ async fn process_job(
     }
 
     Ok(())
+}
+
+async fn expire_stale_jobs(db: &Database, config: &AppConfig) -> Result<()> {
+    let expired_running = db
+        .fail_stale_running_jobs(config.stale_job_secs, config.queued_job_stale_secs)
+        .await?;
+    let expired_queued = db
+        .fail_stale_queued_jobs(config.queued_job_stale_secs)
+        .await?;
+
+    if expired_running > 0 || expired_queued > 0 {
+        tracing::warn!(expired_running, expired_queued, "expired stale scan jobs");
+    }
+
+    Ok(())
+}
+
+async fn wait_for_cancel(db: Database, scan_id: uuid::Uuid) {
+    loop {
+        match db.is_scan_canceled(scan_id).await {
+            Ok(true) => return,
+            Ok(false) => sleep(Duration::from_secs(1)).await,
+            Err(error) => {
+                tracing::warn!(scan_id = %scan_id, error = %error, "failed to check cancellation");
+                sleep(Duration::from_secs(2)).await;
+            }
+        }
+    }
 }
 
 async fn persist_progress(db: Database, scan_id: uuid::Uuid, event: ScanProgressEvent) {

@@ -13,8 +13,9 @@ use tower_http::trace::TraceLayer;
 pub use state::AppState;
 
 use handlers::{
-    create_scan_job, get_rules, get_scan, get_scan_markdown_report, health, list_engagements,
-    list_scans, run_scan_compat, update_finding_workflow,
+    cancel_scan, create_scan_job, get_engagement_detail, get_rules, get_scan,
+    get_scan_markdown_report, health, list_engagements, list_scans, run_scan_compat,
+    update_finding_workflow,
 };
 use internal_auth::require_internal_token;
 
@@ -28,8 +29,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/scan-jobs", post(create_scan_job))
         .route("/api/scan-jobs/{scan_id}", get(get_scan))
         .route("/api/engagements", get(list_engagements))
+        .route(
+            "/api/engagements/{engagement_id}",
+            get(get_engagement_detail),
+        )
         .route("/api/scans", get(list_scans))
         .route("/api/scans/{scan_id}", get(get_scan))
+        .route("/api/scans/{scan_id}/cancel", post(cancel_scan))
         .route(
             "/api/scans/{scan_id}/report.md",
             get(get_scan_markdown_report),

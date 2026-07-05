@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: rulescan
       POSTGRES_USER: rulescan
@@ -14,16 +15,33 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
       - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
 
   zap:
     image: ghcr.io/zaproxy/zaproxy:stable
+    restart: unless-stopped
     command:
       - zap.sh
       - -daemon
@@ -39,11 +57,28 @@ services:
       - api.addrs.addr.regex=true
     expose:
       - "8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/JSON/core/view/version/ -o /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
 
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
     environment:
       DATABASE_URL: postgres://rulescan:rulescan@postgres:5432/rulescan
       REDIS_URL: redis://redis:6379
@@ -51,11 +86,14 @@ services:
       RULESCAN_INTERNAL_TOKEN: ${RULESCAN_INTERNAL_TOKEN:?set RULESCAN_INTERNAL_TOKEN in .env}
       RULESCAN_ENV: ${RULESCAN_ENV:-production}
       RULESCAN_MAX_PAGES_CAP: ${RULESCAN_MAX_PAGES_CAP:-500}
-      RULESCAN_TIMEOUT_SECS: ${RULESCAN_TIMEOUT_SECS:-15}
+      RULESCAN_TIMEOUT_SECS: ${RULESCAN_TIMEOUT_SECS:-12}
       RULESCAN_MAX_BODY_BYTES: ${RULESCAN_MAX_BODY_BYTES:-2097152}
-      RULESCAN_STALE_JOB_SECS: ${RULESCAN_STALE_JOB_SECS:-1800}
+      RULESCAN_MAX_SCAN_SECS: ${RULESCAN_MAX_SCAN_SECS:-1800}
+      RULESCAN_ACTIVE_RULE_TIMEOUT_SECS: ${RULESCAN_ACTIVE_RULE_TIMEOUT_SECS:-20}
+      RULESCAN_STALE_JOB_SECS: ${RULESCAN_STALE_JOB_SECS:-900}
+      RULESCAN_QUEUED_JOB_STALE_SECS: ${RULESCAN_QUEUED_JOB_STALE_SECS:-1800}
       RULESCAN_ZAP_API_URL: ${RULESCAN_ZAP_API_URL:-http://zap:8080}
-      RULESCAN_ZAP_MAX_MINUTES: ${RULESCAN_ZAP_MAX_MINUTES:-45}
+      RULESCAN_ZAP_MAX_MINUTES: ${RULESCAN_ZAP_MAX_MINUTES:-60}
     ports:
       - "127.0.0.1:5177:5177"
     depends_on:
@@ -68,18 +106,58 @@ services:
     build:
       context: .
       dockerfile: worker/Dockerfile
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
     environment:
       DATABASE_URL: postgres://rulescan:rulescan@postgres:5432/rulescan
       REDIS_URL: redis://redis:6379
       RULESCAN_RULES_PATH: /app/rules/baseline.json
       RULESCAN_INTERNAL_TOKEN: ${RULESCAN_INTERNAL_TOKEN:?set RULESCAN_INTERNAL_TOKEN in .env}
       RULESCAN_ENV: ${RULESCAN_ENV:-production}
+      RULESCAN_WORKER_ENGINES: rulescan
       RULESCAN_MAX_PAGES_CAP: ${RULESCAN_MAX_PAGES_CAP:-500}
-      RULESCAN_TIMEOUT_SECS: ${RULESCAN_TIMEOUT_SECS:-15}
+      RULESCAN_TIMEOUT_SECS: ${RULESCAN_TIMEOUT_SECS:-12}
       RULESCAN_MAX_BODY_BYTES: ${RULESCAN_MAX_BODY_BYTES:-2097152}
-      RULESCAN_STALE_JOB_SECS: ${RULESCAN_STALE_JOB_SECS:-1800}
+      RULESCAN_MAX_SCAN_SECS: ${RULESCAN_MAX_SCAN_SECS:-1800}
+      RULESCAN_ACTIVE_RULE_TIMEOUT_SECS: ${RULESCAN_ACTIVE_RULE_TIMEOUT_SECS:-20}
+      RULESCAN_STALE_JOB_SECS: ${RULESCAN_STALE_JOB_SECS:-900}
+      RULESCAN_QUEUED_JOB_STALE_SECS: ${RULESCAN_QUEUED_JOB_STALE_SECS:-1800}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  zap-worker:
+    build:
+      context: .
+      dockerfile: worker/Dockerfile
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+    environment:
+      DATABASE_URL: postgres://rulescan:rulescan@postgres:5432/rulescan
+      REDIS_URL: redis://redis:6379
+      RULESCAN_RULES_PATH: /app/rules/baseline.json
+      RULESCAN_INTERNAL_TOKEN: ${RULESCAN_INTERNAL_TOKEN:?set RULESCAN_INTERNAL_TOKEN in .env}
+      RULESCAN_ENV: ${RULESCAN_ENV:-production}
+      RULESCAN_WORKER_ENGINES: zap
+      RULESCAN_MAX_PAGES_CAP: ${RULESCAN_MAX_PAGES_CAP:-500}
+      RULESCAN_TIMEOUT_SECS: ${RULESCAN_TIMEOUT_SECS:-12}
+      RULESCAN_MAX_BODY_BYTES: ${RULESCAN_MAX_BODY_BYTES:-2097152}
+      RULESCAN_MAX_SCAN_SECS: ${RULESCAN_MAX_SCAN_SECS:-1800}
+      RULESCAN_ACTIVE_RULE_TIMEOUT_SECS: ${RULESCAN_ACTIVE_RULE_TIMEOUT_SECS:-20}
+      RULESCAN_STALE_JOB_SECS: ${RULESCAN_STALE_JOB_SECS:-900}
+      RULESCAN_QUEUED_JOB_STALE_SECS: ${RULESCAN_QUEUED_JOB_STALE_SECS:-1800}
       RULESCAN_ZAP_API_URL: ${RULESCAN_ZAP_API_URL:-http://zap:8080}
-      RULESCAN_ZAP_MAX_MINUTES: ${RULESCAN_ZAP_MAX_MINUTES:-45}
+      RULESCAN_ZAP_MAX_MINUTES: ${RULESCAN_ZAP_MAX_MINUTES:-60}
     depends_on:
       postgres:
         condition: service_healthy
@@ -92,6 +170,12 @@ services:
     build:
       context: frontend
       dockerfile: Dockerfile
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
     environment:
       RULESCAN_BACKEND_URL: http://backend:5177
       REDIS_URL: redis://redis:6379

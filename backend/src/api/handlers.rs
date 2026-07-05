@@ -16,8 +16,8 @@ use super::{
 };
 use crate::{
     db::{
-        EngagementDraft, FindingWorkflowUpdate, ScanHistoryResponse, ScanRunDraft,
-        StoredScanFinding, StoredScanReport,
+        EngagementDetail, EngagementDraft, FindingWorkflowUpdate, ScanHistoryResponse,
+        ScanRunDraft, StoredScanFinding, StoredScanReport,
     },
     error::ApiError,
     rules::RuleSet,
@@ -85,22 +85,32 @@ pub(super) async fn run_scan_compat(
     Json(request): Json<ScanRequest>,
 ) -> Result<Response, ApiError> {
     if state.db.is_none() {
-        let engine = normalize_engine(request.engine.as_deref())?;
+        let _permit = state.inline_scan_semaphore.try_acquire().map_err(|_| {
+            ApiError::Unavailable(
+                "Too many concurrent scans on this no-database instance; try again shortly"
+                    .to_string(),
+            )
+        })?;
+        let defaults = scan_profile_defaults(request.profile.as_deref())?;
+        let engine = normalize_engine(request.engine.as_deref().or(defaults.engine))?;
         if engine == "zap" {
             return Err(ApiError::BadRequest(
                 "ZAP engine requires PostgreSQL worker mode".to_string(),
             ));
         }
-        let active_checks = request.active_checks.unwrap_or(false);
+        let active_checks = request.active_checks.unwrap_or(defaults.active_checks);
         ensure_authorized(active_checks, request.authorized)?;
         let target = normalize_allowed_target(&request.target, &state.config)
             .await
             .map_err(|error| ApiError::BadRequest(error.to_string()))?;
         let options = ScanOptions {
-            max_pages: state.config.clamp_pages(request.max_pages),
+            max_pages: state
+                .config
+                .clamp_pages(request.max_pages.or(defaults.max_pages)),
             active_checks,
             engine,
             custom_headers: request.custom_headers.clone(),
+            login: request.login.clone(),
         };
         let mut report = scan_target(&target, options, &state.rules, &state.config).await?;
         report.scan_id = Some(Uuid::new_v4().to_string());
@@ -119,6 +129,9 @@ pub(super) async fn run_scan_compat(
                 return Err(ApiError::Internal(anyhow::anyhow!(report
                     .error_message
                     .unwrap_or_else(|| "scan failed".to_string()))));
+            }
+            "canceled" => {
+                return Ok((StatusCode::ACCEPTED, Json(report)).into_response());
             }
             _ if Instant::now() >= deadline => {
                 return Ok((StatusCode::ACCEPTED, Json(report)).into_response());
@@ -151,6 +164,36 @@ pub(super) async fn get_scan(
     Ok(Json(load_stored_scan(&state, scan_id).await?))
 }
 
+pub(super) async fn cancel_scan(
+    State(state): State<AppState>,
+    Path(scan_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<StoredScanReport>, ApiError> {
+    let Some(db) = &state.db else {
+        return Err(ApiError::NotFound("scan history is disabled".to_string()));
+    };
+    let actor = actor_from_headers(&headers);
+    let canceled = db.cancel_scan(scan_id, "Cancellation requested").await?;
+    if !canceled {
+        let report = load_stored_scan(&state, scan_id).await?;
+        if report.status != "queued" && report.status != "running" && report.status != "canceled" {
+            return Err(ApiError::BadRequest(format!(
+                "scan is already {}",
+                report.status
+            )));
+        }
+    }
+    db.record_audit_event(
+        Some(scan_id),
+        actor.as_deref(),
+        "scan.canceled",
+        serde_json::json!({ "scanId": scan_id }),
+    )
+    .await?;
+
+    Ok(Json(load_stored_scan(&state, scan_id).await?))
+}
+
 pub(super) async fn list_engagements(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
@@ -164,6 +207,28 @@ pub(super) async fn list_engagements(
         "enabled": true,
         "engagements": db.list_engagements(50).await?
     })))
+}
+
+pub(super) async fn get_engagement_detail(
+    State(state): State<AppState>,
+    Path(engagement_id): Path<Uuid>,
+) -> Result<Json<EngagementDetail>, ApiError> {
+    let Some(db) = &state.db else {
+        return Err(ApiError::NotFound(
+            "engagement history is disabled".to_string(),
+        ));
+    };
+    let Some(engagement) = db.get_engagement(engagement_id).await? else {
+        return Err(ApiError::NotFound("engagement not found".to_string()));
+    };
+    let scans = db.list_scans_for_engagement(engagement_id).await?;
+    let findings = db.get_engagement_findings(engagement_id).await?;
+
+    Ok(Json(EngagementDetail {
+        engagement,
+        scans,
+        findings,
+    }))
 }
 
 pub(super) async fn update_finding_workflow(
@@ -212,10 +277,12 @@ async fn enqueue_scan(
     request: ScanRequest,
     actor: Option<&str>,
 ) -> Result<(Uuid, String, ScanOptions), ApiError> {
-    let engine = normalize_engine(request.engine.as_deref())?;
-    let active_checks = request.active_checks.unwrap_or(false) || engine == "zap";
+    let defaults = scan_profile_defaults(request.profile.as_deref())?;
+    let engine = normalize_engine(request.engine.as_deref().or(defaults.engine))?;
+    let active_checks = request.active_checks.unwrap_or(defaults.active_checks) || engine == "zap";
     let authorized = request.authorized.unwrap_or(false);
     ensure_authorized(active_checks, request.authorized)?;
+    ensure_engine_auth_support(&engine, &request)?;
 
     let Some(db) = &state.db else {
         return Err(ApiError::BadRequest(
@@ -229,6 +296,27 @@ async fn enqueue_scan(
     let scope_hosts = normalize_scope_hosts(&target, &request.scope_hosts)?;
     ensure_target_in_scope(&target, &scope_hosts)?;
 
+    let mut resolved_customer_name = request
+        .customer_name
+        .as_deref()
+        .map(clean_text)
+        .filter(|v| !v.is_empty());
+    let mut resolved_engagement_name = request
+        .engagement_name
+        .as_deref()
+        .map(clean_text)
+        .filter(|v| !v.is_empty());
+    let resolved_authorized_by = request
+        .authorized_by
+        .as_deref()
+        .map(clean_text)
+        .filter(|v| !v.is_empty());
+    let resolved_scope_notes = request
+        .scope_notes
+        .as_deref()
+        .map(clean_text)
+        .filter(|v| !v.is_empty());
+
     let engagement_id = if let Some(value) = request
         .engagement_id
         .as_deref()
@@ -238,62 +326,36 @@ async fn enqueue_scan(
             Uuid::parse_str(value.trim())
                 .map_err(|_| ApiError::BadRequest("invalid engagementId".to_string()))?,
         )
-    } else if request
-        .customer_name
-        .as_deref()
-        .is_some_and(|v| !v.trim().is_empty())
-        || request
-            .engagement_name
-            .as_deref()
-            .is_some_and(|v| !v.trim().is_empty())
-        || request
-            .authorized_by
-            .as_deref()
-            .is_some_and(|v| !v.trim().is_empty())
-        || !request.scope_hosts.is_empty()
-        || request
-            .scope_notes
-            .as_deref()
-            .is_some_and(|v| !v.trim().is_empty())
-    {
+    } else {
+        let customer_name = resolved_customer_name
+            .clone()
+            .unwrap_or_else(|| default_job_customer_name(&target, &scope_hosts));
+        let engagement_name = resolved_engagement_name
+            .clone()
+            .unwrap_or_else(default_job_engagement_name);
+        resolved_customer_name.get_or_insert_with(|| customer_name.clone());
+        resolved_engagement_name.get_or_insert_with(|| engagement_name.clone());
         Some(
-            db.create_engagement(EngagementDraft {
-                customer_name: request
-                    .customer_name
-                    .as_deref()
-                    .map(clean_text)
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or_else(|| "Ad hoc customer".to_string()),
-                engagement_name: request
-                    .engagement_name
-                    .as_deref()
-                    .map(clean_text)
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or_else(|| "Authorized web assessment".to_string()),
-                authorized_by: request
-                    .authorized_by
-                    .as_deref()
-                    .map(clean_text)
-                    .filter(|v| !v.is_empty()),
+            db.get_or_create_engagement(EngagementDraft {
+                customer_name,
+                engagement_name,
+                authorized_by: resolved_authorized_by.clone(),
                 scope_hosts: scope_hosts.clone(),
-                notes: request
-                    .scope_notes
-                    .as_deref()
-                    .map(clean_text)
-                    .filter(|v| !v.is_empty()),
+                notes: resolved_scope_notes.clone(),
                 created_by: actor.map(ToString::to_string),
             })
             .await?,
         )
-    } else {
-        None
     };
 
     let options = ScanOptions {
-        max_pages: state.config.clamp_pages(request.max_pages),
+        max_pages: state
+            .config
+            .clamp_pages(request.max_pages.or(defaults.max_pages)),
         active_checks,
         engine: engine.clone(),
         custom_headers: request.custom_headers.clone(),
+        login: request.login.clone(),
     };
     let scan_id = db
         .create_scan_run(ScanRunDraft {
@@ -302,21 +364,9 @@ async fn enqueue_scan(
             authorized,
             created_by: actor,
             engagement_id,
-            customer_name: request
-                .customer_name
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty()),
-            engagement_name: request
-                .engagement_name
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty()),
-            authorized_by: request
-                .authorized_by
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty()),
+            customer_name: resolved_customer_name.as_deref(),
+            engagement_name: resolved_engagement_name.as_deref(),
+            authorized_by: resolved_authorized_by.as_deref(),
             scope_hosts: &scope_hosts,
             scan_engine: &engine,
         })
@@ -348,6 +398,47 @@ fn actor_from_headers(headers: &HeaderMap) -> Option<String> {
         .map(ToString::to_string)
 }
 
+#[derive(Clone, Copy)]
+struct ScanProfileDefaults {
+    engine: Option<&'static str>,
+    max_pages: Option<usize>,
+    active_checks: bool,
+}
+
+fn scan_profile_defaults(value: Option<&str>) -> Result<ScanProfileDefaults, ApiError> {
+    let profile = value.unwrap_or("standard").trim().to_lowercase();
+    match profile.as_str() {
+        "" | "standard" | "quick" => Ok(ScanProfileDefaults {
+            engine: Some("rulescan"),
+            max_pages: Some(50),
+            active_checks: false,
+        }),
+        "passive" => Ok(ScanProfileDefaults {
+            engine: Some("rulescan"),
+            max_pages: Some(20),
+            active_checks: false,
+        }),
+        "active" | "full" => Ok(ScanProfileDefaults {
+            engine: Some("rulescan"),
+            max_pages: Some(25),
+            active_checks: true,
+        }),
+        "zap" | "deep" => Ok(ScanProfileDefaults {
+            engine: Some("zap"),
+            max_pages: Some(150),
+            active_checks: true,
+        }),
+        "custom" => Ok(ScanProfileDefaults {
+            engine: None,
+            max_pages: None,
+            active_checks: false,
+        }),
+        _ => Err(ApiError::BadRequest(format!(
+            "unsupported scan profile: {profile}"
+        ))),
+    }
+}
+
 fn normalize_engine(value: Option<&str>) -> Result<String, ApiError> {
     let engine = value.unwrap_or("rulescan").trim().to_lowercase();
     match engine.as_str() {
@@ -357,6 +448,16 @@ fn normalize_engine(value: Option<&str>) -> Result<String, ApiError> {
             "unsupported scan engine: {engine}"
         ))),
     }
+}
+
+fn ensure_engine_auth_support(engine: &str, request: &ScanRequest) -> Result<(), ApiError> {
+    if engine == "zap" && (request.login.is_some() || !request.custom_headers.is_empty()) {
+        return Err(ApiError::BadRequest(
+            "ZAP engine does not yet apply RuleScan authentication options; use rulescan for authenticated scans"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn normalize_scope_hosts(target: &str, requested: &[String]) -> Result<Vec<String>, ApiError> {
@@ -425,6 +526,22 @@ fn clean_text(value: &str) -> String {
     value.trim().chars().take(500).collect()
 }
 
+fn default_job_customer_name(target: &str, scope_hosts: &[String]) -> String {
+    scope_hosts
+        .first()
+        .cloned()
+        .or_else(|| {
+            Url::parse(target)
+                .ok()
+                .and_then(|url| url.host_str().map(|host| host.to_lowercase()))
+        })
+        .unwrap_or_else(|| clean_text(target))
+}
+
+fn default_job_engagement_name() -> String {
+    "Web assessment".to_string()
+}
+
 async fn load_stored_scan(state: &AppState, scan_id: Uuid) -> Result<StoredScanReport, ApiError> {
     let Some(db) = &state.db else {
         return Err(ApiError::NotFound("scan history is disabled".to_string()));
@@ -467,6 +584,8 @@ fn stored_finding_to_core(finding: StoredScanFinding) -> crate::scanner::ScanFin
         evidence: finding.evidence,
         remediation: finding.remediation,
         references: finding.references,
+        evidence_request: finding.evidence_request,
+        evidence_response: finding.evidence_response,
     }
 }
 
@@ -484,6 +603,9 @@ fn render_markdown_report(report: &StoredScanReport) -> String {
         output.push_str(&format!("**Authorized by:** {}\n\n", authorized_by));
     }
     output.push_str(&format!("**Engine:** `{}`\n\n", report.scan_engine));
+    if report.options.active_checks || report.scan_engine == "zap" {
+        output.push_str("**Assessment note:** Active findings are automated scanner results and should be validated before final risk acceptance.\n\n");
+    }
     output.push_str(&format!("**Status:** `{}`\n\n", report.status));
     output.push_str(&format!(
         "**Progress:** {}% ({})\n\n",

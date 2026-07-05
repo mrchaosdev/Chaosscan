@@ -79,23 +79,32 @@ export default function RulesPage() {
 
   useEffect(() => {
     fetch("/api/rules")
-      .then((r) => r.json())
-      .then((p: RuleSet) => setRules(p))
+      .then((r) => {
+        if (r.status === 401) {
+          redirectToLogin();
+          throw new Error("Unauthorized");
+        }
+        if (!r.ok) throw new Error("Could not load rules");
+        return r.json();
+      })
+      .then((p: RuleSet) => setRules(Array.isArray(p.rules) ? p : null))
       .catch(() => setRules(null))
       .finally(() => setLoading(false));
   }, []);
 
-  const filtered = useMemo(() => rules?.rules.filter((rule: Rule) => {
+  const ruleList = useMemo(() => rules?.rules ?? [], [rules]);
+
+  const filtered = useMemo(() => ruleList.filter((rule: Rule) => {
     if (modeFilter !== "all" && rule.mode !== modeFilter) return false;
     if (severityFilter !== "all" && rule.severity.toLowerCase() !== severityFilter) return false;
     return true;
-  }) ?? [], [rules, modeFilter, severityFilter]);
+  }), [ruleList, modeFilter, severityFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const pageItems  = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  const passiveCount = rules?.rules.filter((r) => r.mode === "passive").length ?? 0;
-  const activeCount  = rules?.rules.filter((r) => r.mode === "active").length ?? 0;
+  const passiveCount = ruleList.filter((r) => r.mode === "passive").length;
+  const activeCount  = ruleList.filter((r) => r.mode === "active").length;
 
   function applyModeFilter(v: ModeFilter) { setModeFilter(v); setPage(1); }
   function applySevFilter(v: string)      { setSeverityFilter(v); setPage(1); }
@@ -115,7 +124,7 @@ export default function RulesPage() {
               <h2>Rule Library</h2>
               <span>
                 {rules
-                  ? `${rules.rules.length} rules · v${rules.version} · ${passiveCount} passive · ${activeCount} active`
+                  ? `${ruleList.length} rules · v${rules.version} · ${passiveCount} passive · ${activeCount} active`
                   : "Loading…"}
               </span>
             </div>
@@ -270,4 +279,8 @@ export default function RulesPage() {
       </section>
     </main>
   );
+}
+function redirectToLogin() {
+  const from = `${window.location.pathname}${window.location.search}`;
+  window.location.replace(`/login?from=${encodeURIComponent(from)}`);
 }

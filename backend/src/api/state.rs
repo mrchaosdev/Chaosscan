@@ -1,20 +1,31 @@
 use std::sync::Arc;
 
 use axum::http::{header, HeaderValue, Method};
+use tokio::sync::Semaphore;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{config::AppConfig, db::Database, rules::RuleSet};
+
+/// Caps concurrent synchronous scans on the dev-only no-database fallback path
+/// (`run_scan_compat` when `db` is `None`), which has no worker queue to bound it.
+const INLINE_SCAN_MAX_CONCURRENCY: usize = 2;
 
 #[derive(Clone)]
 pub struct AppState {
     pub(super) config: AppConfig,
     pub(super) rules: Arc<RuleSet>,
     pub(super) db: Option<Database>,
+    pub(super) inline_scan_semaphore: Arc<Semaphore>,
 }
 
 impl AppState {
     pub fn new(config: AppConfig, rules: Arc<RuleSet>, db: Option<Database>) -> Self {
-        Self { config, rules, db }
+        Self {
+            config,
+            rules,
+            db,
+            inline_scan_semaphore: Arc::new(Semaphore::new(INLINE_SCAN_MAX_CONCURRENCY)),
+        }
     }
 
     pub(super) fn cors_layer(&self) -> CorsLayer {

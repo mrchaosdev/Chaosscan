@@ -1,78 +1,204 @@
-# RuleScan — Roadmap
+# Chaos Roadmap
 
-## Trạng thái hiện tại (v0.3.0)
+> Last updated: 2026-07-04
 
-**58+ rules** — OWASP Top 10 (2021) + API Security Top 10 ở mức HTTP scanner.
+This is the product roadmap. For deeper architecture details, see `UPGRADE_PLAN.md`.
 
-### Stack
-- **Backend**: Rust / Axum
-- **Worker**: Rust (scan engine)
-- **Frontend**: Next.js 14 App Router
-- **DB**: PostgreSQL + Redis
-- **Infra**: Docker Compose
+## Current Version Snapshot
 
-### Rules đang hoạt động
+Chaos is currently a working local-first web security assessment workbench:
 
-| Loại | Rules | Check types |
+- Rust/Axum backend
+- Rust worker
+- Next.js 16 frontend
+- PostgreSQL persistence
+- PostgreSQL-backed job queue
+- Docker Compose deployment
+- 81 baseline rules: 39 passive, 42 active
+- Authenticated scans in the Chaos/rulescan engine
+- Optional OWASP ZAP engine for unauthenticated ZAP spider/ascan
+- Jobs/Customers view for repeat scans and deduplicated findings
+- Evidence-backed findings with workflow fields
+- CVSS/CWE/OWASP badges and OWASP coverage line
+
+## What Is Stable Enough To Build On
+
+- Passive scans and standard scans
+- Authorized active scans with `authorized=true`
+- Background worker flow
+- Stored scan history
+- Finding inspector and workflow updates
+- Request/response evidence for many active probes
+- Custom headers and login-flow auth for rulescan engine
+- Jobs view grouping scans by website/customer engagement
+- Docker local stack
+
+## Product Gaps To Close Before "Client-Ready"
+
+| Priority | Gap | Why it matters |
 |---|---|---|
-| **Passive** | 30+ | Headers, cookies, CORS, mixed content, cache-control, CSRF, errors, secrets, private IP, HTML comments, directory listing, subdomain takeover, permissions-policy |
-| **Active** | 28+ | SQL injection, open redirect, file/framework exposure, CORS origin reflect, HTTP method probe, Reflected XSS, Stored XSS, Path traversal/LFI, SSRF, XXE, IDOR, Rate limiting, OS Command injection, SSTI |
+| P0 | Central `ScopePolicy` | Every request, redirect, login, and probe must share one scope decision path. |
+| P0 | Migration cleanup | Runtime schema changes must become explicit SQL migrations. |
+| P0 | Credential encryption | Authenticated scans store worker credentials server-side today. |
+| P0 | Redaction tests | Evidence is only valuable if it cannot leak secrets. |
+| P1 | Report V2 | Client-ready report needs scope, methodology, evidence appendix, and branding. |
+| P1 | Target CRUD | Analysts should manage targets once instead of typing URLs repeatedly. |
+| P1 | Finding fingerprint lifecycle | New/fixed/regressed findings across repeat scans. |
+| P1 | CI and smoke tests | Needed before serious releases. |
+| P2 | Browser crawler | Needed for SPA/JS-heavy apps. |
+| P2 | ZAP authenticated mode | Needed if ZAP should scan behind login. |
+| P2 | Scheduling | Needed for recurring customer scans. |
 
----
+## Near-Term Roadmap
 
-## Hướng tiếp theo
+### Milestone 1: Safety And Schema
 
-### 🔴 Ưu tiên cao — mở khóa nhiều nhất
+Goal: make the scanner safer and the database more auditable.
 
-| # | Feature | Lý do |
-|---|---|---|
-| 1 | **Authenticated scan** | Truyền cookie/Bearer token vào scanner → test toàn bộ behind-login content, IDOR thực sự, privilege escalation |
-| 2 | **Callback/OOB server** | Nhận HTTP/DNS ping từ target → xác nhận Blind SSRF, Blind XXE, Blind CMDi (hiện chỉ detect reflected) |
-| 3 | **JWT weak signing** | Decode JWT, check `alg:none`, brute-force HS256 weak secret |
-| 4 | **GraphQL injection** | Detect `/graphql`, probe introspection leak + query injection |
+- Extract `ScopePolicy` from `scanner.rs`.
+- Route crawl links, redirects, login URLs, and active probes through `ScopePolicy`.
+- Add unit tests for target safety and scope matching.
+- Move runtime schema changes into SQL migrations:
+  - progress events
+  - login config
+  - evidence request/response
+  - finding lifecycle fields
+- Add redaction unit tests for cookies, auth headers, API keys, CSRF tokens.
 
-### 🟡 Security coverage còn thiếu
+Exit criteria:
 
-| # | Feature |
-|---|---|
-| 5 | **CSP deep analysis** — phát hiện `unsafe-inline`, `unsafe-eval`, wildcard source (`*`) |
-| 6 | **CRLF / Header injection** — inject `\r\n` vào header values |
-| 7 | **Default credentials** — test `/admin` với `admin:admin`, `admin:password`, `root:root`... |
-| 8 | **Sensitive data in API responses** — scan `/api/*` responses cho PII, credentials, keys |
-| 9 | **HTTP Request Smuggling** — CL.TE / TE.CL desync |
-| 10 | **WebSocket security** — origin check, message injection |
+- Fresh DB can be built from migrations.
+- Scope tests pass.
+- Active scans cannot accidentally leave scope.
 
-### 🟢 Infrastructure & UX
+### Milestone 2: Evidence And Reports
 
-| # | Feature |
-|---|---|
-| 11 | **Headless browser** (Playwright) — DOM XSS, SPA crawling, JS-rendered content |
-| 12 | **Concurrent crawling** — hiện sequential, parallel tăng 3-5x tốc độ |
-| 13 | **PDF / JSON / CSV export** — report cho client |
-| 14 | **Live scan progress** qua WebSocket (hiện polling) |
-| 15 | **Scan comparison** — diff new vs fixed findings giữa 2 runs |
-| 16 | **Scheduled scans** — cron job per client |
-| 17 | **Multi-client profiles** — rule config + API key riêng cho từng client |
-| 18 | **Email / Webhook notification** — alert khi scan xong |
-| 19 | **Dark mode** |
-| 20 | **Custom rule editor** — JSON form trong UI để thêm rule mà không cần sửa code |
+Goal: produce reports that can be sent to customers with minimal manual cleanup.
 
----
+- Create `evidence_items` table.
+- Move large evidence out of inline finding fields.
+- Add full evidence viewer in UI.
+- Add report templates:
+  - executive summary
+  - technical findings
+  - retest report
+- Add methodology/scope/auth-context sections.
+- Add PDF export path.
 
-## Kiến trúc cần thay đổi để unlock 🔴
+Exit criteria:
 
-### Authenticated scan
-```
-UI → nhập Cookie header hoặc Authorization: Bearer xxx
-Scanner → gắn header vào mọi HTTP request trong scan session
-```
+- High/critical findings have useful redacted evidence.
+- Report includes scope, methodology, severity summary, findings, and appendix.
 
-### Callback/OOB server
-```
-Cần 1 public server (VPS hoặc interactsh.com) nhận:
-  - HTTP GET/POST từ target khi probe chạy
-  - DNS lookup khi target resolve hostname
-Scanner → inject URL của callback server vào payloads
-Worker → poll callback server để check nếu có hit
-```
-Options: tự host (ngrok + simple HTTP server), hoặc dùng [interactsh](https://github.com/projectdiscovery/interactsh)
+### Milestone 3: Targets And Customer Workflow
+
+Goal: make Chaos feel like a real assessment workspace.
+
+- Add target CRUD API.
+- Add target list/detail UI.
+- Add scope rules per target.
+- Add credential profile attachment per target/job.
+- Add scan comparison:
+  - new findings
+  - fixed findings
+  - recurring findings
+- Clarify naming: Jobs vs Customers vs Engagements.
+
+Exit criteria:
+
+- Analyst creates a target once, then runs repeat scans from it.
+- Repeat scan clearly shows what changed.
+
+### Milestone 4: Authenticated Scan V2
+
+Goal: make authenticated testing reusable and safer.
+
+- Add encrypted credential profiles.
+- Add auth validation before scan starts.
+- Add session freshness checks.
+- Support common JSON login flows.
+- Add "auth check URL" and expected marker.
+- Add two-user scan mode for IDOR/horizontal authorization checks.
+
+Exit criteria:
+
+- Analyst can save, validate, use, rotate, and delete auth profiles.
+- Reports mention auth role/user label without exposing secrets.
+
+### Milestone 5: Browser Crawling
+
+Goal: cover modern JS-heavy apps.
+
+- Add Playwright sidecar or browser worker.
+- Add `crawlMode`: `http`, `browser`, `hybrid`.
+- Capture discovered routes, network requests, forms, console errors.
+- Optional screenshot evidence.
+- Enforce `ScopePolicy` for browser navigation.
+
+Exit criteria:
+
+- React/Vue/Angular/Next client-rendered routes are discovered.
+- Browser timeout/failure does not crash scan jobs.
+
+### Milestone 6: Operations And Scale
+
+Goal: run Chaos reliably for multiple customers.
+
+- Add GitHub Actions CI.
+- Add Docker smoke test.
+- Add structured logs.
+- Add request id / scan id tracing.
+- Add `/metrics` endpoint.
+- Add worker heartbeat.
+- Add retry/backoff/dead-letter states.
+- Add retention settings for evidence, reports, audit logs.
+
+Exit criteria:
+
+- Failed scans are debuggable.
+- Workers recover safely.
+- Deployments have health, logs, metrics, and backups.
+
+## Rule Coverage Roadmap
+
+### Expand Soon
+
+- Sensitive data detection in API responses.
+- Stronger CSP analysis.
+- WebSocket origin/message checks.
+- More GraphQL authorization probes.
+- More JWT validation edge cases.
+- Better upload polyglot handling.
+- More cloud metadata SSRF signatures.
+
+### Needs Infrastructure First
+
+- Blind SSRF / blind XXE / blind command injection require an OOB callback service.
+- DOM XSS requires browser crawling.
+- Deep API fuzzing requires OpenAPI/Postman import and strict request budgets.
+
+## UX Roadmap
+
+- Jobs/Targets dashboard.
+- Scan detail timeline with live events.
+- Finding diff across scans.
+- Evidence viewer with redaction badges.
+- Report builder and preview.
+- Rule pack toggles.
+- Auth profile manager.
+- Schedule manager.
+- Notifications: email/webhook.
+
+## "Billion-Dollar" Quality Bar
+
+Chaos starts looking like a serious commercial product when these are true:
+
+- Safe scope enforcement is boring and reliable.
+- Authenticated scan setup is simple and reusable.
+- Reports look professional without hand-editing.
+- Findings have evidence, lifecycle, and retest state.
+- Repeat scans show trends and deltas.
+- Operators can debug worker/API failures quickly.
+- Secrets are encrypted, redacted, and retained by policy.
+- CI catches broken builds before users do.
+

@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS scan_runs (
     max_pages INTEGER NOT NULL DEFAULT 20,
     authorized BOOLEAN NOT NULL DEFAULT false,
     custom_headers JSONB NOT NULL DEFAULT '{}'::jsonb,
+    login_config JSONB,
     progress_percent INTEGER NOT NULL DEFAULT 0,
     progress_phase TEXT NOT NULL DEFAULT 'queued',
     pages_seen INTEGER NOT NULL DEFAULT 0,

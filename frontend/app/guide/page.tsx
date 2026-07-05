@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import {
   AlertTriangle,
@@ -17,7 +17,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { NavRail } from "@/components/NavRail";
 
-// ── Section types ────────────────────────────────────────────────────────
+// -- Section types --------------------------------------------------------
 
 interface Section {
   id: string;
@@ -38,7 +38,7 @@ const SECTIONS: Section[] = [
   { id: "tips",          label: "Performance Tips",           icon: <Zap size={14} /> },
 ];
 
-// ── Small components ────────────────────────────────────────────────────
+// -- Small components ----------------------------------------------------
 
 function Note({ children }: { children: React.ReactNode }) {
   return (
@@ -75,7 +75,7 @@ function Tag({ color, children }: { color: "critical" | "high" | "medium" | "low
   return <span className={`guideSevTag guideSevTag--${color}`}>{children}</span>;
 }
 
-// ── Main page ────────────────────────────────────────────────────────────
+// -- Main page ------------------------------------------------------------
 
 export default function GuidePage() {
   const [active, setActive] = useState("profiles");
@@ -128,44 +128,52 @@ export default function GuidePage() {
         {/* Content */}
         <div className="guideContent" ref={contentRef}>
 
-          {/* ── Scan Profiles ── */}
+          {/* -- Scan Profiles -- */}
           <section id="profiles" className="guideSection">
             <h2><Layers size={18} /> Scan Profiles</h2>
             <p>
-              RuleScan has three built-in profiles. Choose based on the time budget and authorization scope.
+              Chaos has four built-in profiles. Choose based on the time budget and authorization scope.
             </p>
 
             <div className="guideProfileGrid">
               <div className="guideProfileCard">
                 <strong>Passive</strong>
-                <span className="guideProfileMeta">~10 pages · no probes</span>
+                <span className="guideProfileMeta">~20 pages · no probes</span>
                 <p>
-                  Reads only what the browser sees — headers, cookies, HTML, JS. No HTTP attack payloads sent.
+                  Reads only what the browser sees - headers, cookies, HTML, JS. No HTTP attack payloads sent.
                   Safe for production at any time. Good for a quick headers + config audit.
                 </p>
                 <Tip>Use for initial recon or when active probes are not authorized yet.</Tip>
               </div>
               <div className="guideProfileCard">
-                <strong>Quick</strong>
-                <span className="guideProfileMeta">~20 pages · passive rules</span>
+                <strong>Standard</strong>
+                <span className="guideProfileMeta">~50 pages · passive rules</span>
                 <p>
-                  Crawls up to 20 pages and runs all passive checks. No active injection payloads.
+                  Crawls up to 50 pages and runs all passive checks. No active injection payloads.
                   Finds configuration issues, header gaps, information disclosure.
                 </p>
               </div>
               <div className="guideProfileCard guideProfileCard--full">
-                <strong>Full</strong>
-                <span className="guideProfileMeta">~50 pages · all rules</span>
+                <strong>Active</strong>
+                <span className="guideProfileMeta">~25 pages · active rules</span>
                 <p>
-                  Crawls deeply and runs every active probe — SQLi, XSS, SSRF, path traversal, JWT tampering,
-                  default creds, and 60+ more checks. Can take 2–10 minutes per target.
+                  Runs active probes against a focused crawl surface - SQLi, XSS, SSRF, path traversal, JWT tampering,
+                  default creds, and 60+ more checks. Can take 2-10 minutes per target.
                 </p>
-                <Warn>Only run Full on systems you are authorized to test. Active probes send attack payloads.</Warn>
+                <Warn>Only run Active/ZAP on systems you are authorized to test. Active probes send attack payloads.</Warn>
+              </div>
+              <div className="guideProfileCard guideProfileCard--full">
+                <strong>ZAP</strong>
+                <span className="guideProfileMeta">~150 pages - ZAP spider/ascan</span>
+                <p>
+                  Uses OWASP ZAP for deeper verification on authorized engagements. Run it as a scheduled or follow-up scan,
+                  not as the first scan against every customer target.
+                </p>
               </div>
             </div>
           </section>
 
-          {/* ── Authenticated Scanning ── */}
+          {/* -- Authenticated Scanning -- */}
           <section id="auth" className="guideSection">
             <h2><KeyRound size={18} /> Authenticated Scanning</h2>
             <p>
@@ -177,7 +185,7 @@ export default function GuidePage() {
             <ol className="guideList">
               <li>Click the <strong>Auth</strong> button in the scan bar (key icon).</li>
               <li>Paste your headers, one per line, in <code>Key: Value</code> format.</li>
-              <li>Run the scan — every request (crawl + active probes) will carry those headers.</li>
+              <li>Run the scan - every request (crawl + active probes) will carry those headers.</li>
             </ol>
 
             <h3>Common header formats</h3>
@@ -195,45 +203,45 @@ Cookie: sessionid=abc123
 Authorization: Bearer eyJhbGci...`}</Code>
 
             <Tip>
-              Auth headers are never stored in scan results or returned by the API — they are scrubbed
+              Auth headers are never stored in scan results or returned by the API - they are scrubbed
               before being written to the database.
             </Tip>
 
             <h3>What gets unlocked with auth</h3>
             <ul className="guideList">
-              <li><strong>IDOR probe</strong> — tests numeric IDs in paths/params that only exist behind login</li>
-              <li><strong>JWT role tamper</strong> — finds and tampers with JWTs the server sets after auth</li>
-              <li><strong>Mass assignment</strong> — tests POST/PUT endpoints that require a valid session</li>
-              <li><strong>Default creds</strong> — skips re-login, tests admin panels already behind SSO</li>
-              <li>All active probes now run as an authenticated user — full attack surface exposure</li>
+              <li><strong>IDOR probe</strong> - tests numeric IDs in paths/params that only exist behind login</li>
+              <li><strong>JWT role tamper</strong> - finds and tampers with JWTs the server sets after auth</li>
+              <li><strong>Mass assignment</strong> - tests POST/PUT endpoints that require a valid session</li>
+              <li><strong>Default creds</strong> - skips re-login, tests admin panels already behind SSO</li>
+              <li>All active probes now run as an authenticated user - full attack surface exposure</li>
             </ul>
           </section>
 
-          {/* ── API & JSON Targets ── */}
+          {/* -- API & JSON Targets -- */}
           <section id="api" className="guideSection">
             <h2><Code2 size={18} /> API &amp; JSON Targets</h2>
             <p>
-              RuleScan works well on REST APIs. Point it at the API base URL (e.g. <code>https://api.example.com/v1</code>).
+              Chaos works well on REST APIs. Point it at the API base URL (e.g. <code>https://api.example.com/v1</code>).
             </p>
 
             <h3>What works well</h3>
             <ul className="guideList">
-              <li>SQL injection, NoSQL injection, LDAP injection — detected via error signatures in JSON responses</li>
-              <li>CORS misconfiguration — header-based, works regardless of content type</li>
-              <li>Broken auth — rate limiting, default creds on <code>/api/admin</code></li>
-              <li>Mass assignment — JSON POST/PUT bodies tested</li>
-              <li>SSRF — URL-like parameters probed</li>
-              <li>GraphQL introspection — detected at common paths</li>
+              <li>SQL injection, NoSQL injection, LDAP injection - detected via error signatures in JSON responses</li>
+              <li>CORS misconfiguration - header-based, works regardless of content type</li>
+              <li>Broken auth - rate limiting, default creds on <code>/api/admin</code></li>
+              <li>Mass assignment - JSON POST/PUT bodies tested</li>
+              <li>SSRF - URL-like parameters probed</li>
+              <li>GraphQL introspection - detected at common paths</li>
             </ul>
 
             <h3>What has limited coverage</h3>
             <ul className="guideList">
               <li>
-                <strong>XSS</strong> — reflected XSS has low impact on JSON APIs;
+                <strong>XSS</strong> - reflected XSS has low impact on JSON APIs;
                 stored XSS probes look for HTML rendering which may not apply
               </li>
               <li>
-                <strong>Crawler depth</strong> — the crawler follows HTML <code>&lt;a href&gt;</code> links.
+                <strong>Crawler depth</strong> - the crawler follows HTML <code>&lt;a href&gt;</code> links.
                 For APIs without a frontend, set max pages low and pass a specific endpoint list manually.
               </li>
             </ul>
@@ -242,7 +250,7 @@ Authorization: Bearer eyJhbGci...`}</Code>
             <Code>{`# Point at a specific versioned endpoint
 https://api.example.com/v2
 
-# Use Full profile to get injection probes
+# Use Active or ZAP profile to get injection probes
 # Pass auth header if endpoints require it:
 Authorization: Bearer <token>
 X-Api-Key: <key>`}</Code>
@@ -254,11 +262,11 @@ X-Api-Key: <key>`}</Code>
             </Note>
           </section>
 
-          {/* ── SPA / JavaScript ── */}
+          {/* -- SPA / JavaScript -- */}
           <section id="spa" className="guideSection">
             <h2><Globe2 size={18} /> SPA / JavaScript-Heavy Apps</h2>
             <p>
-              RuleScan uses an HTTP crawler — it does <strong>not</strong> execute JavaScript.
+              Chaos uses an HTTP crawler - it does <strong>not</strong> execute JavaScript.
               React, Vue, Angular, Next.js apps that render content client-side will have limited HTML
               for the crawler to follow.
             </p>
@@ -273,27 +281,27 @@ X-Api-Key: <key>`}</Code>
             <h3>Workarounds</h3>
             <ol className="guideList">
               <li>
-                <strong>Scan the API backend directly</strong> — most SPAs call a REST or GraphQL API.
+                <strong>Scan the API backend directly</strong> - most SPAs call a REST or GraphQL API.
                 Scan <code>api.example.com</code> instead of (or in addition to) the SPA frontend.
               </li>
               <li>
-                <strong>Seed with known URLs</strong> — if you know the SPA has routes like
+                <strong>Seed with known URLs</strong> - if you know the SPA has routes like
                 <code>/app/dashboard</code>, <code>/app/settings</code>, scan each separately.
               </li>
               <li>
-                <strong>Use passive scan on the frontend</strong> — headers, CSP, SRI, source maps,
+                <strong>Use passive scan on the frontend</strong> - headers, CSP, SRI, source maps,
                 JWT-in-localStorage are all detected from the initial HTML + inline JS.
               </li>
             </ol>
 
             <Tip>
               Source map exposure (<code>RS-PASSIVE-SOURCEMAP-EXPOSED</code>) is particularly
-              common in SPAs — bundlers often leave <code>{"//# sourceMappingURL="}</code> comments
+              common in SPAs - bundlers often leave <code>{"//# sourceMappingURL="}</code> comments
               in production JS.
             </Tip>
           </section>
 
-          {/* ── GraphQL ── */}
+          {/* -- GraphQL -- */}
           <section id="graphql" className="guideSection">
             <h2><Puzzle size={18} /> GraphQL Targets</h2>
             <p>
@@ -308,11 +316,11 @@ X-Api-Key: <key>`}</Code>
                 <code>/query</code>, <code>/v1/graphql</code>, <code>/graph</code>
               </li>
               <li>
-                Sends a full introspection query — if the schema is returned, it means the entire
+                Sends a full introspection query - if the schema is returned, it means the entire
                 API surface is discoverable by attackers
               </li>
               <li>
-                Falls back to <code>{"{ __typename }"}</code> if introspection is disabled — still
+                Falls back to <code>{"{ __typename }"}</code> if introspection is disabled - still
                 confirms the endpoint is live and executable
               </li>
             </ul>
@@ -336,11 +344,11 @@ schema = strawberry.Schema(
             </Note>
           </section>
 
-          {/* ── JWT Heavy Apps ── */}
+          {/* -- JWT Heavy Apps -- */}
           <section id="jwt" className="guideSection">
             <h2><Lock size={18} /> JWT-Heavy Apps</h2>
             <p>
-              RuleScan has three separate JWT-related checks that work together.
+              Chaos has three separate JWT-related checks that work together.
             </p>
 
             <div className="guideCheckRow">
@@ -348,7 +356,7 @@ schema = strawberry.Schema(
                 <code>RS-PASSIVE-JWT-IN-STORAGE</code>
                 <p>
                   Detects if the app stores JWTs in <code>localStorage</code> or <code>sessionStorage</code>
-                  via <code>setItem()</code> — making tokens accessible to XSS attacks.
+                  via <code>setItem()</code> - making tokens accessible to XSS attacks.
                 </p>
               </div>
               <div className="guideCheckCard">
@@ -372,7 +380,7 @@ schema = strawberry.Schema(
             <h3>For best results</h3>
             <ul className="guideList">
               <li>
-                Run with an <strong>authenticated session</strong> — the scanner will find JWTs set
+                Run with an <strong>authenticated session</strong> - the scanner will find JWTs set
                 by the server after login and attempt to tamper them
               </li>
               <li>
@@ -381,12 +389,12 @@ schema = strawberry.Schema(
               </li>
               <li>
                 A <Tag color="critical">Critical</Tag> finding from JWT-WEAK means the signing
-                secret is compromised — every token the app has ever issued can be forged
+                secret is compromised - every token the app has ever issued can be forged
               </li>
             </ul>
           </section>
 
-          {/* ── Privilege Escalation ── */}
+          {/* -- Privilege Escalation -- */}
           <section id="privesc" className="guideSection">
             <h2><ShieldAlert size={18} /> Privilege Escalation Testing</h2>
             <p>
@@ -428,18 +436,18 @@ schema = strawberry.Schema(
             <h3>Testing checklist</h3>
             <ol className="guideList">
               <li>Run as a <strong>regular user</strong> (not admin) with auth headers set</li>
-              <li>Enable <strong>Full</strong> profile to run all active rules</li>
+              <li>Enable <strong>Active</strong> or <strong>ZAP</strong> profile to run active probes</li>
               <li>After scan, manually verify any <Tag color="high">High</Tag> or <Tag color="critical">Critical</Tag> priv-esc findings</li>
               <li>Re-run as a second user to test horizontal escalation (IDOR)</li>
             </ol>
 
             <Warn>
-              Mass assignment and path bypass findings should always be manually verified —
+              Mass assignment and path bypass findings should always be manually verified -
               they have medium confidence because some apps intentionally allow these patterns.
             </Warn>
           </section>
 
-          {/* ── Understanding Findings ── */}
+          {/* -- Understanding Findings -- */}
           <section id="findings" className="guideSection">
             <h2><BookOpen size={18} /> Understanding Findings</h2>
 
@@ -451,19 +459,19 @@ schema = strawberry.Schema(
               </div>
               <div className="guideSevRow">
                 <Tag color="high">High</Tag>
-                <span>Significant risk — authentication bypass, stored XSS, SQL injection with confirmed output, SSRF to internal services. Fix in current sprint.</span>
+                <span>Significant risk - authentication bypass, stored XSS, SQL injection with confirmed output, SSRF to internal services. Fix in current sprint.</span>
               </div>
               <div className="guideSevRow">
                 <Tag color="medium">Medium</Tag>
-                <span>Real issue but harder to exploit or lower impact — reflected XSS, CORS misconfiguration, missing security headers on non-sensitive endpoints. Fix in next sprint.</span>
+                <span>Real issue but harder to exploit or lower impact - reflected XSS, CORS misconfiguration, missing security headers on non-sensitive endpoints. Fix in next sprint.</span>
               </div>
               <div className="guideSevRow">
                 <Tag color="low">Low</Tag>
-                <span>Best-practice gap or defense-in-depth issue — missing SRI, email in page body, non-sensitive info disclosure. Fix when convenient.</span>
+                <span>Best-practice gap or defense-in-depth issue - missing SRI, email in page body, non-sensitive info disclosure. Fix when convenient.</span>
               </div>
               <div className="guideSevRow">
                 <Tag color="info">Info</Tag>
-                <span>Informational — technology fingerprinting, robots.txt paths, security.txt status. Use for context, not necessarily action.</span>
+                <span>Informational - technology fingerprinting, robots.txt paths, security.txt status. Use for context, not necessarily action.</span>
               </div>
             </div>
 
@@ -471,20 +479,20 @@ schema = strawberry.Schema(
             <div className="guideSevGrid">
               <div className="guideSevRow">
                 <span className="guideConfTag guideConfTag--high">High</span>
-                <span>Strong evidence of vulnerability — scanner received a direct response confirming the issue (e.g., /etc/passwd content returned, SQL error message present). Low false positive rate.</span>
+                <span>Strong evidence of vulnerability - scanner received a direct response confirming the issue (e.g., /etc/passwd content returned, SQL error message present). Low false positive rate.</span>
               </div>
               <div className="guideSevRow">
                 <span className="guideConfTag guideConfTag--medium">Medium</span>
-                <span>Likely real but based on heuristics — behavior changed significantly, but manual confirmation recommended before reporting to client.</span>
+                <span>Likely real but based on heuristics - behavior changed significantly, but manual confirmation recommended before reporting to client.</span>
               </div>
               <div className="guideSevRow">
                 <span className="guideConfTag guideConfTag--low">Low</span>
-                <span>Possible finding — indirect evidence only. Always verify manually before including in a report.</span>
+                <span>Possible finding - indirect evidence only. Always verify manually before including in a report.</span>
               </div>
             </div>
           </section>
 
-          {/* ── False Positive Guide ── */}
+          {/* -- False Positive Guide -- */}
           <section id="fp" className="guideSection">
             <h2><AlertTriangle size={18} /> False Positive Guide</h2>
             <p>
@@ -543,21 +551,21 @@ schema = strawberry.Schema(
             </div>
           </section>
 
-          {/* ── Performance Tips ── */}
+          {/* -- Performance Tips -- */}
           <section id="tips" className="guideSection">
             <h2><Zap size={18} /> Performance Tips</h2>
 
             <h3>Speed up scans</h3>
             <ul className="guideList">
               <li>
-                <strong>Lower max pages</strong> for initial recon — 10 pages finds most header/config
+                <strong>Lower max pages</strong> for initial recon - 10 pages finds most header/config
                 issues without a long crawl
               </li>
               <li>
-                Use <strong>Passive</strong> first, then <strong>Full</strong> on interesting areas only
+                Use <strong>Standard</strong> first, then <strong>Active/ZAP</strong> on interesting areas only
               </li>
               <li>
-                <strong>Queue mode</strong> (via Scan Jobs) runs in the background worker —
+                <strong>Queue mode</strong> (via Scan Jobs) runs in the background worker -
                 submit multiple targets and they process in parallel
               </li>
             </ul>
@@ -565,7 +573,7 @@ schema = strawberry.Schema(
             <h3>Reduce noise</h3>
             <ul className="guideList">
               <li>
-                Set <code>max pages</code> to 5–10 for APIs — most endpoints are at depth 1
+                Set <code>max pages</code> to 5-10 for APIs - most endpoints are at depth 1
               </li>
               <li>
                 For staging environments, disable rate-limit probe to avoid filling the WAF log
@@ -578,19 +586,19 @@ schema = strawberry.Schema(
             <h3>When scans time out</h3>
             <ul className="guideList">
               <li>
-                The backend timeout per HTTP request is 10 seconds — slow targets may result in
+                The backend timeout per HTTP request is 10 seconds - slow targets may result in
                 fewer crawled pages
               </li>
               <li>
                 Active probes (path traversal, SSRF) send many requests. For very slow targets,
-                use Passive profile first to map the surface, then Full with lower max pages
+                use Standard profile first to map the surface, then Active/ZAP with lower max pages
               </li>
             </ul>
 
             <Code>{`# Environment variables to tune performance
-RULESCAN_TIMEOUT_SECS=15       # per-request timeout (default: 10)
-RULESCAN_MAX_PAGES_CAP=200     # upper bound on crawl depth (default: 100)
-RULESCAN_MAX_BODY_BYTES=2097152 # max response body read (default: 1MB)`}</Code>
+Chaos_TIMEOUT_SECS=12       # per-request timeout
+Chaos_MAX_PAGES_CAP=200     # upper bound on crawl depth (default: 100)
+Chaos_MAX_BODY_BYTES=2097152 # max response body read (default: 1MB)`}</Code>
           </section>
 
         </div>
@@ -598,3 +606,9 @@ RULESCAN_MAX_BODY_BYTES=2097152 # max response body read (default: 1MB)`}</Code>
     </main>
   );
 }
+
+
+
+
+
+

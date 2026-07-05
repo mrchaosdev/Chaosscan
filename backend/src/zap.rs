@@ -1,4 +1,4 @@
-use std::{future::Future, time::Duration};
+use std::{collections::HashSet, future::Future, time::Duration};
 
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
@@ -61,6 +61,17 @@ struct ZapUrlsResponse {
     urls: Vec<String>,
 }
 
+struct ZapPollRequest<'a> {
+    client: &'a Client,
+    base: &'a str,
+    config: &'a AppConfig,
+    kind: &'a str,
+    scan_id: &'a str,
+    min_percent: i32,
+    max_percent: i32,
+    pages_total: usize,
+}
+
 pub async fn zap_scan_target<F, Fut>(
     target: &str,
     options: ScanOptions,
@@ -76,6 +87,11 @@ where
         .as_deref()
         .context("RULESCAN_ZAP_API_URL is required for ZAP engine scans")?;
     let target = normalize_allowed_target(target, config).await?;
+    if options.login.is_some() || !options.custom_headers.is_empty() {
+        bail!(
+            "ZAP engine does not yet apply RuleScan authentication options; use rulescan for authenticated scans"
+        );
+    }
     let started_at = Utc::now();
     let client = Client::builder()
         .timeout(Duration::from_secs(30))
@@ -92,6 +108,7 @@ where
     })
     .await;
     wait_for_zap(&client, zap_api_url, config).await?;
+    reset_zap_session(&client, zap_api_url, config).await?;
 
     on_progress(ScanProgressEvent {
         phase: "zap_spider".to_string(),
@@ -119,14 +136,16 @@ where
         .json()
         .await?;
     poll_zap_status(
-        &client,
-        zap_api_url,
-        config,
-        "spider",
-        &spider.scan,
-        5,
-        45,
-        options.max_pages,
+        ZapPollRequest {
+            client: &client,
+            base: zap_api_url,
+            config,
+            kind: "spider",
+            scan_id: &spider.scan,
+            min_percent: 5,
+            max_percent: 45,
+            pages_total: options.max_pages,
+        },
         &mut on_progress,
     )
     .await?;
@@ -158,14 +177,16 @@ where
             .json()
             .await?;
         poll_zap_status(
-            &client,
-            zap_api_url,
-            config,
-            "ascan",
-            &ascan.scan,
-            45,
-            90,
-            options.max_pages,
+            ZapPollRequest {
+                client: &client,
+                base: zap_api_url,
+                config,
+                kind: "ascan",
+                scan_id: &ascan.scan,
+                min_percent: 45,
+                max_percent: 90,
+                pages_total: options.max_pages,
+            },
             &mut on_progress,
         )
         .await?;
@@ -224,11 +245,12 @@ where
             forms: 0,
         })
         .collect::<Vec<_>>();
-    let findings = alerts
+    let mut findings = alerts
         .alerts
         .into_iter()
         .map(zap_alert_to_finding)
-        .collect();
+        .collect::<Vec<_>>();
+    finalize_zap_findings(&mut findings);
 
     Ok(ScanReport {
         scan_id: None,
@@ -258,31 +280,44 @@ async fn wait_for_zap(client: &Client, base: &str, config: &AppConfig) -> Result
     bail!("ZAP daemon is not reachable at {base}");
 }
 
-async fn poll_zap_status<F, Fut>(
-    client: &Client,
-    base: &str,
-    config: &AppConfig,
-    kind: &str,
-    scan_id: &str,
-    min_percent: i32,
-    max_percent: i32,
-    pages_total: usize,
-    on_progress: &mut F,
-) -> Result<()>
+async fn reset_zap_session(client: &Client, base: &str, config: &AppConfig) -> Result<()> {
+    let session_name = format!("rulescan-{}", Utc::now().timestamp_millis());
+    let url = zap_url(
+        base,
+        "/JSON/core/action/newSession/",
+        config,
+        &[("name", &session_name), ("overwrite", "true")],
+    )?;
+    client
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()
+        .context("failed to reset ZAP session")?;
+    Ok(())
+}
+
+async fn poll_zap_status<F, Fut>(request: ZapPollRequest<'_>, on_progress: &mut F) -> Result<()>
 where
     F: FnMut(ScanProgressEvent) -> Fut,
     Fut: Future<Output = ()>,
 {
-    let path = if kind == "ascan" {
+    let path = if request.kind == "ascan" {
         "/JSON/ascan/view/status/"
     } else {
         "/JSON/spider/view/status/"
     };
-    let status_url = zap_url(base, path, config, &[("scanId", scan_id)])?;
-    let max_ticks = config.zap_max_minutes.saturating_mul(30).max(1);
+    let status_url = zap_url(
+        request.base,
+        path,
+        request.config,
+        &[("scanId", request.scan_id)],
+    )?;
+    let max_ticks = request.config.zap_max_minutes.saturating_mul(30).max(1);
 
     for _ in 0..max_ticks {
-        let status: ZapStatusResponse = client
+        let status: ZapStatusResponse = request
+            .client
             .get(status_url.clone())
             .send()
             .await?
@@ -290,13 +325,14 @@ where
             .json()
             .await?;
         let raw = status.status.parse::<i32>().unwrap_or(0).clamp(0, 100);
-        let percent = min_percent + ((max_percent - min_percent) * raw / 100);
+        let percent =
+            request.min_percent + ((request.max_percent - request.min_percent) * raw / 100);
         on_progress(ScanProgressEvent {
-            phase: format!("zap_{kind}"),
+            phase: format!("zap_{}", request.kind),
             percent,
             pages_seen: 0,
-            pages_total,
-            message: format!("ZAP {kind} {raw}%"),
+            pages_total: request.pages_total,
+            message: format!("ZAP {} {raw}%", request.kind),
         })
         .await;
 
@@ -306,7 +342,7 @@ where
         sleep(Duration::from_secs(2)).await;
     }
 
-    bail!("ZAP {kind} timed out");
+    bail!("ZAP {} timed out", request.kind);
 }
 
 fn zap_url(base: &str, path: &str, config: &AppConfig, params: &[(&str, &str)]) -> Result<Url> {
@@ -373,6 +409,11 @@ fn zap_alert_to_finding(alert: ZapAlert) -> ScanFinding {
             .filter(|value| !value.is_empty())
             .map(ToString::to_string)
             .collect(),
+        // ZAP's alert API doesn't include the raw request/response without an
+        // extra per-alert `/JSON/core/view/message/` call; the `evidence` field
+        // above already carries the matched snippet.
+        evidence_request: None,
+        evidence_response: None,
     }
 }
 
@@ -385,4 +426,51 @@ fn map_risk(risk: &str) -> String {
         _ => "info",
     }
     .to_string()
+}
+
+fn finalize_zap_findings(findings: &mut Vec<ScanFinding>) {
+    findings.sort_by(|a, b| {
+        severity_rank(&b.severity)
+            .cmp(&severity_rank(&a.severity))
+            .then_with(|| confidence_rank(&b.confidence).cmp(&confidence_rank(&a.confidence)))
+            .then_with(|| a.title.cmp(&b.title))
+            .then_with(|| a.url.cmp(&b.url))
+    });
+
+    let mut seen = HashSet::new();
+    findings.retain(|finding| {
+        let location = finding
+            .parameter
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or(&finding.location)
+            .trim()
+            .to_lowercase();
+        seen.insert(format!(
+            "{}|{}|{}",
+            finding.id.to_lowercase(),
+            finding.url.trim().to_lowercase(),
+            location
+        ))
+    });
+}
+
+fn severity_rank(severity: &str) -> u8 {
+    match severity.to_lowercase().as_str() {
+        "critical" => 5,
+        "high" => 4,
+        "medium" => 3,
+        "low" => 2,
+        "info" => 1,
+        _ => 0,
+    }
+}
+
+fn confidence_rank(confidence: &str) -> u8 {
+    match confidence.to_lowercase().as_str() {
+        "high" => 3,
+        "medium" => 2,
+        "low" => 1,
+        _ => 0,
+    }
 }

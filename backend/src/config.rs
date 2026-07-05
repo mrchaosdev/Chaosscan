@@ -11,7 +11,11 @@ pub struct AppConfig {
     pub max_body_bytes: usize,
     pub inline_scan_wait_secs: u64,
     pub worker_poll_secs: u64,
+    pub worker_engines: Vec<String>,
     pub stale_job_secs: i64,
+    pub queued_job_stale_secs: i64,
+    pub max_scan_secs: u64,
+    pub active_rule_timeout_secs: u64,
     pub zap_api_url: Option<String>,
     pub zap_api_key: Option<String>,
     pub zap_max_minutes: u64,
@@ -34,18 +38,25 @@ impl AppConfig {
             rules_path: env::var("RULESCAN_RULES_PATH")
                 .unwrap_or_else(|_| "rules/baseline.json".to_string()),
             max_pages_cap: env_usize("RULESCAN_MAX_PAGES_CAP", 500),
-            timeout_secs: env_u64("RULESCAN_TIMEOUT_SECS", 15),
+            timeout_secs: env_u64("RULESCAN_TIMEOUT_SECS", 12),
             max_body_bytes: env_usize("RULESCAN_MAX_BODY_BYTES", 2_097_152),
             inline_scan_wait_secs: env_u64("RULESCAN_INLINE_SCAN_WAIT_SECS", 20),
             worker_poll_secs: env_u64("RULESCAN_WORKER_POLL_SECS", 2),
+            worker_engines: env_list("RULESCAN_WORKER_ENGINES", &["rulescan", "zap"])
+                .into_iter()
+                .map(|value| value.to_lowercase())
+                .collect(),
             stale_job_secs: env_i64("RULESCAN_STALE_JOB_SECS", 900),
+            queued_job_stale_secs: env_i64("RULESCAN_QUEUED_JOB_STALE_SECS", 1800),
+            max_scan_secs: env_u64("RULESCAN_MAX_SCAN_SECS", 1800),
+            active_rule_timeout_secs: env_u64("RULESCAN_ACTIVE_RULE_TIMEOUT_SECS", 20),
             zap_api_url: env::var("RULESCAN_ZAP_API_URL")
                 .ok()
                 .filter(|value| !value.is_empty()),
             zap_api_key: env::var("RULESCAN_ZAP_API_KEY")
                 .ok()
                 .filter(|value| !value.is_empty()),
-            zap_max_minutes: env_u64("RULESCAN_ZAP_MAX_MINUTES", 45),
+            zap_max_minutes: env_u64("RULESCAN_ZAP_MAX_MINUTES", 60),
             cors_allowed_origins: env_list(
                 "RULESCAN_CORS_ORIGINS",
                 &["http://localhost:3000", "http://127.0.0.1:3000"],

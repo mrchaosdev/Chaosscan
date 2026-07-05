@@ -20,9 +20,11 @@ export default function HistoryPage() {
     if (showLoading) setLoading(true);
     try {
       const res     = await fetch("/api/scans", { cache: "no-store" });
+      if (res.status === 401) return redirectToLogin();
+      if (!res.ok) throw new Error("Could not load scans");
       const payload = (await res.json()) as ScanHistoryResponse;
-      setHistoryEnabled(payload.enabled);
-      setHistory(payload.scans);
+      setHistoryEnabled(Boolean(payload.enabled));
+      setHistory(Array.isArray(payload.scans) ? payload.scans : []);
       setPage(1);
     } catch {
       setHistoryEnabled(false);
@@ -74,6 +76,10 @@ export default function HistoryPage() {
 
           {!loading && historyEnabled && (
             <>
+              <div className="mutedText" style={{ marginBottom: 8 }}>
+                Open a scan to review findings and update workflow status, assignee, or remediation notes.
+              </div>
+
               <div className="historyHead">
                 <span>Target</span>
                 <span>Status</span>
@@ -87,6 +93,7 @@ export default function HistoryPage() {
                   className="historyFullRecord"
                   key={scan.id}
                   onClick={() => openScan(scan.id)}
+                  title="Open this scan to view findings and update workflow status"
                   type="button"
                 >
                   <code>{scan.targetUrl}</code>
@@ -134,4 +141,8 @@ function formatTime(value: string) {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleString();
+}
+function redirectToLogin() {
+  const from = `${window.location.pathname}${window.location.search}`;
+  window.location.replace(`/login?from=${encodeURIComponent(from)}`);
 }

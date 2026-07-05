@@ -17,6 +17,8 @@ export type ScanFinding = {
   remediationNotes?: string | null;
   fixedAt?: string | null;
   retestStatus?: string | null;
+  evidenceRequest?: string | null;
+  evidenceResponse?: string | null;
 };
 
 export type ScannedPage = {
@@ -100,11 +102,22 @@ export type StoredScanReport = {
   progressMessage?: string | null;
   lastProgressAt?: string | null;
   errorMessage?: string | null;
+  progressLog?: ScanProgressLog[];
   startedAt: string | null;
   finishedAt: string | null;
   queuedAt?: string | null;
   createdAt: string;
   updatedAt?: string;
+};
+
+export type ScanProgressLog = {
+  id: string;
+  phase: string;
+  percent: number;
+  pagesSeen: number;
+  estimatedTotalPages: number;
+  message: string;
+  createdAt: string;
 };
 
 export type ScanJobResponse = {
@@ -116,6 +129,35 @@ export type ScanJobResponse = {
     activeChecks: boolean;
     engine?: string;
   };
+};
+
+export type EngagementSummary = {
+  id: string;
+  customerName: string;
+  engagementName: string;
+  authorizedBy?: string | null;
+  scopeHosts: string[];
+  status: string;
+  notes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  scanCount: number;
+  totalFindings: number;
+};
+
+export type AggregatedFinding = ScanFinding & {
+  instanceId: string;
+  instanceScanId: string;
+  occurrenceCount: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  scanIds: string[];
+};
+
+export type EngagementDetail = {
+  engagement: EngagementSummary;
+  scans: ScanRunSummary[];
+  findings: AggregatedFinding[];
 };
 
 export type Rule = {

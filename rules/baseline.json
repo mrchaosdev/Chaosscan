@@ -1,6 +1,6 @@
 {
   "name": "RuleScan Baseline",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "rules": [
     {
       "id": "RS-HEADER-CSP",
@@ -95,7 +95,7 @@
     {
       "id": "RS-HEADER-COEP",
       "title": "Missing Cross-Origin-Embedder-Policy",
-      "enabled": true,
+      "enabled": false,
       "mode": "passive",
       "check": "missing_header",
       "severity": "low",
@@ -109,7 +109,7 @@
     {
       "id": "RS-HEADER-COOP",
       "title": "Missing Cross-Origin-Opener-Policy",
-      "enabled": true,
+      "enabled": false,
       "mode": "passive",
       "check": "missing_header",
       "severity": "low",
@@ -959,7 +959,7 @@
       "mode": "active",
       "check": "rate_limit_probe",
       "severity": "medium",
-      "confidence": "high",
+      "confidence": "medium",
       "params": {},
       "remediation": "Implement rate limiting on all authentication and sensitive endpoints. Return HTTP 429 with a Retry-After header after a threshold of failed attempts. Consider account lockout after repeated failures and CAPTCHA for login forms.",
       "references": [
@@ -1025,7 +1025,7 @@
       "mode": "passive",
       "check": "subdomain_takeover_detect",
       "severity": "high",
-      "confidence": "high",
+      "confidence": "medium",
       "params": {},
       "remediation": "Remove or update DNS CNAME records that point to deprovisioned cloud services. Claim the corresponding resource on the hosting provider before releasing the DNS record. Regularly audit DNS records for orphaned CNAME entries.",
       "references": [
@@ -1035,9 +1035,24 @@
       ]
     },
     {
+      "id": "RS-PASSIVE-SUBDOMAIN-ENUM",
+      "title": "Related Subdomains (Certificate Transparency)",
+      "enabled": false,
+      "mode": "passive",
+      "check": "subdomain_enum_passive",
+      "severity": "info",
+      "confidence": "medium",
+      "params": {},
+      "remediation": "Informational: review whether the listed subdomains are intentionally exposed and in scope for this engagement. Disabled by default because it queries a third-party service (crt.sh) outside the target; enable per-engagement if that's acceptable.",
+      "references": [
+        "https://sectigo.com/resources/what-is-certificate-transparency",
+        "https://owasp.org/www-project-web-security-testing-guide/"
+      ]
+    },
+    {
       "id": "RS-HDR-PERMISSIONS-POLICY",
       "title": "Permissions-Policy Header Missing",
-      "enabled": true,
+      "enabled": false,
       "mode": "passive",
       "check": "missing_header",
       "severity": "info",
@@ -1227,8 +1242,8 @@
     { "id": "RS-PASSIVE-SRI-MISSING",
       "title": "Subresource Integrity (SRI) Missing on External Scripts",
       "enabled": true, "mode": "passive", "check": "sri_missing",
-      "severity": "medium", "confidence": "high", "params": {},
-      "remediation": "Add integrity and crossorigin attributes to all <script> and <link> tags loading resources from external CDNs. Generate SRI hashes at https://www.srihash.org/.",
+      "severity": "low", "confidence": "high", "params": {},
+      "remediation": "Add integrity and crossorigin attributes to external <script> tags loaded from CDNs where the script content is version-pinned and stable.",
       "references": ["https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity","https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Javascript_Management_Cheat_Sheet.html","https://cwe.mitre.org/data/definitions/829.html"]
     },
 
@@ -1246,6 +1261,14 @@
       "severity": "high", "confidence": "medium", "params": {},
       "remediation": "Disable debug mode in all production environments. Remove X-Debug-Token, X-DebugKit headers, and profiler toolbars from production responses. Set DEBUG=False in Django, APP_DEBUG=false in Laravel.",
       "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://cwe.mitre.org/data/definitions/94.html","https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html"]
+    },
+
+    { "id": "RS-PASSIVE-TECH-FINGERPRINT",
+      "title": "Technology Stack Fingerprint",
+      "enabled": true, "mode": "passive", "check": "tech_fingerprint",
+      "severity": "info", "confidence": "high", "params": {},
+      "remediation": "Informational: no action required unless a detected component is an outdated or known-vulnerable version. Consider suppressing version-revealing headers (Server, X-Powered-By) to reduce attacker reconnaissance.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/"]
     },
 
     { "id": "RS-PASSIVE-CORS-NULL",
