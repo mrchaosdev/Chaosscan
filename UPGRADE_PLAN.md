@@ -195,7 +195,7 @@ Done:
 Next:
 
 - ~~add GitHub Actions CI~~ — done (`.github/workflows/ci.yml`); now runs `cargo clippy --all-targets -D warnings` and `cargo test` for backend/worker in addition to check/lint/build
-- add Docker smoke test script
+- ~~add Docker smoke test script~~ — done, `scripts/smoke-test.sh` (`docker compose up --build`, waits on backend/frontend health, submits a real passive scan, polls for completion, tears down)
 - ~~add `cargo test` suites as tests appear~~ — 15 unit tests exist now (crypto, scope, evidence); still thin relative to rule count
 - remove generated artifacts from git status before first clean release branch
 
@@ -456,7 +456,7 @@ Before calling Chaos "client-ready":
 5. ~~Add credential encryption design and migration draft.~~ — done (AES-256-GCM at rest; `credential_profiles` table/rotation/retention still open)
 6. Add Jobs/Targets naming cleanup in UI.
 7. ~~Add GitHub Actions CI.~~ — done, see Phase 0.
-8. Smoke-test the credential encryption path against a live `docker compose up postgres` — reviewed against unit tests and manual code read only in this pass, not yet run against a live database (no local Docker daemon available).
+8. ~~Smoke-test the credential encryption path against a live `docker compose up`.~~ — done: full stack built and ran via `scripts/smoke-test.sh`; a scan with `login`+`customHeaders` set confirmed `custom_headers_enc`/`login_config_enc` hold ciphertext, the legacy plaintext columns are empty, the plaintext secrets appear nowhere in the row, and the worker log shows it decrypted and actually used the credentials (attempted the real login POST, failed only because the test target has no login endpoint).
 
 ## Verification Commands
 
