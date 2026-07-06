@@ -27,6 +27,14 @@ async fn main() -> Result<()> {
 
     let config = AppConfig::from_env();
     let rules = Arc::new(RuleSet::load(&config.rules_path)?);
+
+    if config.credential_key.is_none() {
+        tracing::warn!(
+            "RULESCAN_CREDENTIAL_KEY is not set: custom_headers/login_config (cookies, \
+             bearer tokens, login passwords) will be stored and read in plaintext. Set it \
+             before running authenticated scans against real customer targets."
+        );
+    }
     let database_url = config
         .database_url
         .as_deref()
@@ -58,7 +66,10 @@ async fn main() -> Result<()> {
             tracing::warn!(error = %error, "failed to expire stale jobs");
         }
 
-        match db.claim_next_job(&config.worker_engines).await? {
+        match db
+            .claim_next_job(&config.worker_engines, config.credential_key.as_ref())
+            .await?
+        {
             Some(job) => {
                 let scan_id = job.id;
                 if let Err(error) = process_job(job, &config, &rules, &db).await {

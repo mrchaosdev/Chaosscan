@@ -1,6 +1,6 @@
 # Chaos Upgrade Plan
 
-> Last updated: 2026-07-04
+> Last updated: 2026-07-06
 
 This document is the upgrade blueprint for turning Chaos from a local-first web scanner into a serious authorized web security assessment product. Keep this file current whenever a workflow, schema, engine, or deployment assumption changes.
 
@@ -116,26 +116,9 @@ Important note: `001_init.sql` and runtime `Database::migrate()` should be recon
 
 ## Known Caveats
 
-### 1. Scanner Monolith
+### 1. Scanner Monolith — Done
 
-`backend/src/scanner.rs` is still too large. It contains crawl orchestration, target safety, auth login, evidence helpers, passive checks, active checks, utility parsing, and finding creation. This makes adding rules risky.
-
-Target refactor:
-
-```text
-backend/src/scanner/
-  mod.rs
-  types.rs
-  scope.rs
-  http_client.rs
-  crawler.rs
-  auth.rs
-  evidence.rs
-  passive/
-  active/
-```
-
-Do this gradually. Start by moving pure helpers first, then passive checks, then active probes.
+`backend/src/scanner.rs` has been split into `backend/src/scanner/{crawler,passive,auth,evidence,scope}.rs` and `scanner/active/{access,api,files,injection,mod,surface,tokens,xss}.rs`. Root `scanner.rs` is now ~530 lines of pure orchestration (crawl loop, types, dedup/sort). `cargo clippy` is warning-free on the split.
 
 ### 2. Scope Policy Needs To Be Centralized
 
@@ -157,11 +140,11 @@ Definition of done:
 
 ### 3. Auth Material Storage
 
-Auth headers and login config are necessary for queued workers. They are skipped in API serialization, but still stored in the database for the worker.
+Auth headers and login config are necessary for queued workers. They are skipped in API serialization. **Encryption at rest is now done**: `create_scan_run` encrypts `custom_headers`/`login_config` with AES-256-GCM into new `custom_headers_enc`/`login_config_enc` columns whenever `RULESCAN_CREDENTIAL_KEY` is set (see `backend/src/crypto.rs`, `backend/src/db.rs::create_scan_run`/`claim_next_job`); rows are stored plaintext only if the key is unset, which logs a startup warning in both `backend` and `worker`. A job whose credentials can't be decrypted (missing/wrong key) is marked `failed` with a clear error instead of running unauthenticated or crashing the worker loop.
 
 Before real multi-user production:
 
-- encrypt auth material at rest
+- ~~encrypt auth material at rest~~ — done, see above
 - add a `credential_profiles` table
 - rotate/delete credentials after scan completion
 - redact auth material from logs and evidence
@@ -227,15 +210,15 @@ Goal: make the scanner safe and easier to extend.
 
 Tasks:
 
-- extract `scanner/scope.rs`
-- create `ScopePolicy`
+- ~~extract `scanner/scope.rs`~~ — done
+- ~~create `ScopePolicy`~~ — done
 - enforce scope on redirects and active probes
 - add URL canonicalization: remove fragments, normalize path, stable query ordering where safe
 - add crawl depth limit
 - add per-host request budget and rate limit
 - add global request budget per scan
-- move evidence helpers into `scanner/evidence.rs`
-- move login flow into `scanner/auth.rs`
+- ~~move evidence helpers into `scanner/evidence.rs`~~ — done
+- ~~move login flow into `scanner/auth.rs`~~ — done
 
 Definition of done:
 
@@ -303,7 +286,7 @@ Current:
 Next:
 
 - credential profiles per job/target
-- encrypted credential storage
+- ~~encrypted credential storage~~ — done (AES-256-GCM, see Known Caveats #3)
 - login replay test before scan begins
 - session freshness indicator
 - support CSRF hidden fields and common JSON login APIs
@@ -467,12 +450,13 @@ Before calling Chaos "client-ready":
 ## Suggested Next Sprint
 
 1. Reconcile SQL migrations with runtime schema changes.
-2. Extract `ScopePolicy` and route all outbound URLs through it.
+2. ~~Extract `ScopePolicy` and route all outbound URLs through it.~~ — done
 3. Add unit tests for target safety, scope matching, redaction, and login config validation.
-4. Move evidence formatting/redaction into `scanner/evidence.rs`.
-5. Add credential encryption design and migration draft.
+4. ~~Move evidence formatting/redaction into `scanner/evidence.rs`.~~ — done
+5. ~~Add credential encryption design and migration draft.~~ — done (AES-256-GCM at rest; `credential_profiles` table/rotation/retention still open)
 6. Add Jobs/Targets naming cleanup in UI.
 7. Add GitHub Actions CI.
+8. Smoke-test the credential encryption path against a live `docker compose up postgres` — reviewed against unit tests and manual code read only in this pass, not yet run against a live database (no local Docker daemon available).
 
 ## Verification Commands
 

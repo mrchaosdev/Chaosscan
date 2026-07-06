@@ -416,6 +416,11 @@ impl Database {
             "ALTER TABLE scan_findings ADD COLUMN IF NOT EXISTS evidence_response TEXT;",
             "ALTER TABLE scan_runs ADD COLUMN IF NOT EXISTS custom_headers JSONB NOT NULL DEFAULT '{}'::jsonb;",
             "ALTER TABLE scan_runs ADD COLUMN IF NOT EXISTS login_config JSONB;",
+            // AES-256-GCM ciphertext for custom_headers/login_config when
+            // RULESCAN_CREDENTIAL_KEY is configured; see backend/src/crypto.rs
+            // and migrations/002_credential_encryption.sql.
+            "ALTER TABLE scan_runs ADD COLUMN IF NOT EXISTS custom_headers_enc TEXT;",
+            "ALTER TABLE scan_runs ADD COLUMN IF NOT EXISTS login_config_enc TEXT;",
         ] {
             sqlx::query(statement).execute(&self.pool).await?;
         }
@@ -460,31 +465,59 @@ impl Database {
         Ok(())
     }
 
-    pub async fn create_scan_run(&self, draft: ScanRunDraft<'_>) -> Result<Uuid> {
+    pub async fn create_scan_run(
+        &self,
+        draft: ScanRunDraft<'_>,
+        credential_key: Option<&[u8; crate::crypto::KEY_LEN]>,
+    ) -> Result<Uuid> {
         let id = Uuid::new_v4();
-        let headers_json = sanitize_json_value(
-            serde_json::to_value(&draft.options.custom_headers)
-                .unwrap_or(serde_json::Value::Object(Default::default())),
-        );
-        // Login config is kept for the worker with the same trust model as
-        // custom headers: both may contain live credentials. ScanOptions skips
-        // these fields when serialized into public API responses.
-        let login_json = sanitize_json_value(
-            serde_json::to_value(&draft.options.login).unwrap_or(serde_json::Value::Null),
-        );
+
+        // Login config and custom headers carry live credentials (cookies,
+        // bearer tokens, login passwords). When a credential key is
+        // configured they're stored only as AES-256-GCM ciphertext in the
+        // *_enc columns, with the legacy plaintext columns left empty; the
+        // legacy columns remain the storage path when no key is configured
+        // (dev/local use).
+        let headers_value = serde_json::to_value(&draft.options.custom_headers)
+            .unwrap_or(serde_json::Value::Object(Default::default()));
+        let login_value =
+            serde_json::to_value(&draft.options.login).unwrap_or(serde_json::Value::Null);
+
+        let (headers_json, headers_enc) = match credential_key {
+            Some(key) => (
+                serde_json::Value::Object(Default::default()),
+                Some(
+                    crate::crypto::encrypt_json(key, &headers_value)
+                        .context("failed to encrypt custom_headers")?,
+                ),
+            ),
+            None => (sanitize_json_value(headers_value), None),
+        };
+        let (login_json, login_enc) = match credential_key {
+            Some(key) if !login_value.is_null() => (
+                serde_json::Value::Null,
+                Some(
+                    crate::crypto::encrypt_json(key, &login_value)
+                        .context("failed to encrypt login_config")?,
+                ),
+            ),
+            _ => (sanitize_json_value(login_value), None),
+        };
+
         let scope_hosts_json = serde_json::to_value(sanitize_string_slice(draft.scope_hosts))?;
         sqlx::query(
             r#"
             INSERT INTO scan_runs (
                 id, target_url, created_by, engagement_id, customer_name, engagement_name,
                 authorized_by, scope_hosts, status, scan_engine, active_checks, max_pages,
-                authorized, custom_headers, login_config, progress_percent, progress_phase, pages_seen,
+                authorized, custom_headers, login_config, custom_headers_enc, login_config_enc,
+                progress_percent, progress_phase, pages_seen,
                 estimated_total_pages, progress_message, last_progress_at, finding_count,
                 critical_count, high_count, medium_count, low_count, pages, queued_at,
                 created_at, updated_at
             )
             VALUES (
-                $1, $2, $3, $4, $5, $6, $7, $8, 'queued', $9, $10, $11, $12, $13, $14,
+                $1, $2, $3, $4, $5, $6, $7, $8, 'queued', $9, $10, $11, $12, $13, $14, $15, $16,
                 0, 'queued', 0, $11, 'Queued for worker', now(), 0, 0, 0, 0, 0,
                 '[]'::jsonb, now(), now(), now()
             );
@@ -504,6 +537,8 @@ impl Database {
         .bind(draft.authorized)
         .bind(headers_json)
         .bind(login_json)
+        .bind(headers_enc)
+        .bind(login_enc)
         .execute(&self.pool)
         .await?;
         Ok(id)
@@ -652,7 +687,11 @@ impl Database {
         Ok(())
     }
 
-    pub async fn claim_next_job(&self, engines: &[String]) -> Result<Option<ScanJobRecord>> {
+    pub async fn claim_next_job(
+        &self,
+        engines: &[String],
+        credential_key: Option<&[u8; crate::crypto::KEY_LEN]>,
+    ) -> Result<Option<ScanJobRecord>> {
         let Some(row) = sqlx::query(
             r#"
             WITH next_job AS (
@@ -682,8 +721,9 @@ impl Database {
             WHERE scan_runs.id = next_job.id
             RETURNING scan_runs.id, scan_runs.target_url, scan_runs.status,
                       scan_runs.active_checks, scan_runs.max_pages, scan_runs.authorized,
-                      scan_runs.custom_headers, scan_runs.login_config, scan_runs.scan_engine,
-                      scan_runs.engagement_id;
+                      scan_runs.custom_headers, scan_runs.login_config,
+                      scan_runs.custom_headers_enc, scan_runs.login_config_enc,
+                      scan_runs.scan_engine, scan_runs.engagement_id;
             "#,
         )
         .bind(engines)
@@ -693,24 +733,64 @@ impl Database {
             return Ok(None);
         };
 
-        let custom_headers: std::collections::HashMap<String, String> = row
-            .try_get::<sqlx::types::Json<std::collections::HashMap<String, String>>, _>(
-                "custom_headers",
-            )
-            .map(|j| j.0)
-            .unwrap_or_default();
+        let job_id: Uuid = row.try_get("id")?;
 
-        // The worker needs the real credentials to perform the login itself,
-        // so login_config is stored with its password intact (same trust
-        // model as custom_headers, which already stores raw cookies/tokens).
-        let login: Option<crate::scanner::LoginConfig> = row
-            .try_get::<Option<sqlx::types::Json<crate::scanner::LoginConfig>>, _>("login_config")
-            .ok()
-            .flatten()
-            .map(|j| j.0);
+        let decoded = (|| -> Result<(HashMap<String, String>, Option<crate::scanner::LoginConfig>)> {
+            let custom_headers = match row.try_get::<Option<String>, _>("custom_headers_enc")? {
+                Some(enc) => {
+                    let key = credential_key.context(
+                        "scan job has encrypted custom_headers but no RULESCAN_CREDENTIAL_KEY is configured",
+                    )?;
+                    let value = crate::crypto::decrypt_json(key, &enc)
+                        .context("failed to decrypt custom_headers")?;
+                    serde_json::from_value(value).context("decrypted custom_headers is not valid")?
+                }
+                None => row
+                    .try_get::<sqlx::types::Json<HashMap<String, String>>, _>("custom_headers")
+                    .map(|j| j.0)
+                    .unwrap_or_default(),
+            };
+
+            // The worker needs the real credentials to perform the login
+            // itself, so login_config is decrypted (or, for rows written
+            // before encryption was configured, read verbatim) with its
+            // password intact.
+            let login = match row.try_get::<Option<String>, _>("login_config_enc")? {
+                Some(enc) => {
+                    let key = credential_key.context(
+                        "scan job has encrypted login_config but no RULESCAN_CREDENTIAL_KEY is configured",
+                    )?;
+                    let value = crate::crypto::decrypt_json(key, &enc)
+                        .context("failed to decrypt login_config")?;
+                    Some(
+                        serde_json::from_value(value)
+                            .context("decrypted login_config is not valid")?,
+                    )
+                }
+                None => row
+                    .try_get::<Option<sqlx::types::Json<crate::scanner::LoginConfig>>, _>(
+                        "login_config",
+                    )
+                    .ok()
+                    .flatten()
+                    .map(|j| j.0),
+            };
+
+            Ok((custom_headers, login))
+        })();
+
+        let (custom_headers, login) = match decoded {
+            Ok(value) => value,
+            Err(error) => {
+                let message = format!("Worker error: {error:#}");
+                tracing::error!(scan_id = %job_id, error = %error, "failed to decode scan job credentials");
+                self.mark_failed(job_id, &message).await?;
+                return Ok(None);
+            }
+        };
 
         Ok(Some(ScanJobRecord {
-            id: row.try_get("id")?,
+            id: job_id,
             target_url: row.try_get("target_url")?,
             status: row.try_get("status")?,
             authorized: row.try_get("authorized")?,
@@ -1072,45 +1152,6 @@ impl Database {
         )
         .await?;
         Ok(())
-    }
-
-    pub async fn load_job(&self, scan_id: Uuid) -> Result<Option<ScanJobRecord>> {
-        let Some(row) = sqlx::query(
-            r#"
-            SELECT id, target_url, status, active_checks, max_pages, authorized,
-                   custom_headers, scan_engine, engagement_id
-            FROM scan_runs
-            WHERE id = $1;
-            "#,
-        )
-        .bind(scan_id)
-        .fetch_optional(&self.pool)
-        .await?
-        else {
-            return Ok(None);
-        };
-
-        let custom_headers: std::collections::HashMap<String, String> = row
-            .try_get::<sqlx::types::Json<std::collections::HashMap<String, String>>, _>(
-                "custom_headers",
-            )
-            .map(|j| j.0)
-            .unwrap_or_default();
-
-        Ok(Some(ScanJobRecord {
-            id: row.try_get("id")?,
-            target_url: row.try_get("target_url")?,
-            status: row.try_get("status")?,
-            authorized: row.try_get("authorized")?,
-            engagement_id: row.try_get("engagement_id")?,
-            options: ScanOptions {
-                active_checks: row.try_get("active_checks")?,
-                max_pages: row.try_get::<i32, _>("max_pages")? as usize,
-                engine: row.try_get("scan_engine")?,
-                custom_headers,
-                login: None,
-            },
-        }))
     }
 
     pub async fn pending_jobs(&self, limit: i64) -> Result<Vec<Uuid>> {

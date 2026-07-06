@@ -358,18 +358,21 @@ async fn enqueue_scan(
         login: request.login.clone(),
     };
     let scan_id = db
-        .create_scan_run(ScanRunDraft {
-            target_url: &target,
-            options: &options,
-            authorized,
-            created_by: actor,
-            engagement_id,
-            customer_name: resolved_customer_name.as_deref(),
-            engagement_name: resolved_engagement_name.as_deref(),
-            authorized_by: resolved_authorized_by.as_deref(),
-            scope_hosts: &scope_hosts,
-            scan_engine: &engine,
-        })
+        .create_scan_run(
+            ScanRunDraft {
+                target_url: &target,
+                options: &options,
+                authorized,
+                created_by: actor,
+                engagement_id,
+                customer_name: resolved_customer_name.as_deref(),
+                engagement_name: resolved_engagement_name.as_deref(),
+                authorized_by: resolved_authorized_by.as_deref(),
+                scope_hosts: &scope_hosts,
+                scan_engine: &engine,
+            },
+            state.config.credential_key.as_ref(),
+        )
         .await?;
     db.record_audit_event(
         Some(scan_id),

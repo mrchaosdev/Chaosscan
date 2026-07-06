@@ -24,6 +24,11 @@ pub struct AppConfig {
     /// Secret token required in X-Rulescan-Internal-Token header.
     /// If None, the backend accepts all requests (dev mode).
     pub internal_token: Option<String>,
+    /// AES-256-GCM key used to encrypt `custom_headers`/`login_config` at
+    /// rest (they carry live cookies/tokens/passwords the worker needs
+    /// verbatim). None means those fields are stored in plaintext, which is
+    /// only acceptable for local/dev use.
+    pub credential_key: Option<[u8; crate::crypto::KEY_LEN]>,
 }
 
 impl AppConfig {
@@ -65,6 +70,14 @@ impl AppConfig {
             internal_token: env::var("RULESCAN_INTERNAL_TOKEN")
                 .ok()
                 .filter(|v| !v.is_empty()),
+            credential_key: env::var("RULESCAN_CREDENTIAL_KEY")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .map(|raw| {
+                    crate::crypto::parse_key(&raw).unwrap_or_else(|error| {
+                        panic!("invalid RULESCAN_CREDENTIAL_KEY: {error:#}")
+                    })
+                }),
         }
     }
 

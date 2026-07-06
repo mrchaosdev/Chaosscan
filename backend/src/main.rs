@@ -16,6 +16,14 @@ async fn main() -> anyhow::Result<()> {
     let config = AppConfig::from_env();
     let rules = Arc::new(RuleSet::load(&config.rules_path)?);
 
+    if config.credential_key.is_none() {
+        tracing::warn!(
+            "RULESCAN_CREDENTIAL_KEY is not set: custom_headers/login_config (cookies, \
+             bearer tokens, login passwords) will be stored in plaintext. Set it before \
+             running authenticated scans against real customer targets."
+        );
+    }
+
     if args.first().is_some_and(|arg| arg == "scan") {
         return rulescan_backend::cli::run_cli(&args[1..], config, rules).await;
     }

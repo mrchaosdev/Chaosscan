@@ -1,6 +1,6 @@
 # Chaos Roadmap
 
-> Last updated: 2026-07-04
+> Last updated: 2026-07-06
 
 This is the product roadmap. For deeper architecture details, see `UPGRADE_PLAN.md`.
 
@@ -37,10 +37,10 @@ Chaos is currently a working local-first web security assessment workbench:
 
 | Priority | Gap | Why it matters |
 |---|---|---|
-| P0 | Central `ScopePolicy` | Every request, redirect, login, and probe must share one scope decision path. |
+| P0 | Central `ScopePolicy` | Every request, redirect, login, and probe must share one scope decision path. — **Done** (`backend/src/scanner/scope.rs`). |
 | P0 | Migration cleanup | Runtime schema changes must become explicit SQL migrations. |
-| P0 | Credential encryption | Authenticated scans store worker credentials server-side today. |
-| P0 | Redaction tests | Evidence is only valuable if it cannot leak secrets. |
+| P0 | Credential encryption | Authenticated scans store worker credentials server-side today. — **Done for storage** (AES-256-GCM via `RULESCAN_CREDENTIAL_KEY`, see `backend/src/crypto.rs`); `credential_profiles` table, rotation, and retention policy still open. |
+| P0 | Redaction tests | Evidence is only valuable if it cannot leak secrets. — partially covered (`scanner/evidence.rs` has Set-Cookie redaction tests; broader Authorization/API-key redaction coverage still open). |
 | P1 | Report V2 | Client-ready report needs scope, methodology, evidence appendix, and branding. |
 | P1 | Target CRUD | Analysts should manage targets once instead of typing URLs repeatedly. |
 | P1 | Finding fingerprint lifecycle | New/fixed/regressed findings across repeat scans. |
