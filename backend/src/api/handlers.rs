@@ -111,6 +111,7 @@ pub(super) async fn run_scan_compat(
             engine,
             custom_headers: request.custom_headers.clone(),
             login: request.login.clone(),
+            secondary_login: request.secondary_login.clone(),
         };
         let mut report = scan_target(&target, options, &state.rules, &state.config).await?;
         report.scan_id = Some(Uuid::new_v4().to_string());
@@ -356,6 +357,7 @@ async fn enqueue_scan(
         engine: engine.clone(),
         custom_headers: request.custom_headers.clone(),
         login: request.login.clone(),
+        secondary_login: request.secondary_login.clone(),
     };
     let scan_id = db
         .create_scan_run(

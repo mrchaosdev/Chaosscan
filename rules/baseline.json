@@ -1084,6 +1084,23 @@
       ]
     },
     {
+      "id": "RS-ACTIVE-CROSS-ACCOUNT-IDOR",
+      "title": "Confirmed Cross-Account Access (Horizontal Privilege Escalation)",
+      "enabled": true,
+      "mode": "active",
+      "check": "cross_account_access_probe",
+      "severity": "critical",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Add object-level authorization checks that verify the authenticated account owns or has been granted access to the requested resource before returning it, independent of whether the request is otherwise well-formed and authenticated. Re-test with two distinct low-privilege accounts after fixing.",
+      "references": [
+        "https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html",
+        "https://cwe.mitre.org/data/definitions/639.html",
+        "https://cwe.mitre.org/data/definitions/284.html"
+      ]
+    },
+    {
       "id": "RS-ACTIVE-XXE",
       "title": "XML External Entity (XXE) Injection",
       "enabled": true,

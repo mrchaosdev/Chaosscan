@@ -56,6 +56,7 @@ pub async fn run_cli(args: &[String], config: AppConfig, rules: Arc<RuleSet>) ->
         engine: "rulescan".to_string(),
         custom_headers: Default::default(),
         login: None,
+        secondary_login: None,
     };
     let report = scan_target(target, options, &rules, &config).await?;
 

@@ -14,7 +14,7 @@ Chaos is currently a working local-first web security assessment workbench:
 - PostgreSQL persistence
 - PostgreSQL-backed job queue
 - Docker Compose deployment
-- 81 baseline rules: 39 passive, 42 active
+- 83 baseline rules (check current count with `rules/baseline.json` — this has drifted a few times this document didn't keep up with)
 - Authenticated scans in the Chaos/rulescan engine
 - Optional OWASP ZAP engine for unauthenticated ZAP spider/ascan
 - Jobs/Customers view for repeat scans and deduplicated findings
@@ -118,7 +118,7 @@ Goal: make authenticated testing reusable and safer.
 - Add session freshness checks.
 - Support common JSON login flows.
 - Add "auth check URL" and expected marker.
-- Add two-user scan mode for IDOR/horizontal authorization checks.
+- ~~Add two-user scan mode for IDOR/horizontal authorization checks.~~ — done 2026-07-07: `secondaryLogin` + `RS-ACTIVE-CROSS-ACCOUNT-IDOR`, verified live against a real 2-account IDOR test app.
 
 Exit criteria:
 

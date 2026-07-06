@@ -38,6 +38,7 @@ type ProbeCase = (Url, QueryPairs, String);
 #[derive(Clone, Copy)]
 struct RuleProbeContext<'a> {
     client: &'a Client,
+    secondary_client: Option<&'a Client>,
     base_url: &'a Url,
     crawled_urls: &'a [Url],
     form_actions: &'a [Url],
@@ -48,6 +49,11 @@ struct RuleProbeContext<'a> {
 
 pub(super) struct ActiveCheckContext<'a> {
     pub(super) client: &'a Client,
+    /// A second account's session, present only when `secondaryLogin` was
+    /// configured. Used by `cross_account_access_probe` to test whether a
+    /// second, independent account can reach resources scoped to the
+    /// primary one (horizontal privilege escalation / cross-account IDOR).
+    pub(super) secondary_client: Option<&'a Client>,
     pub(super) base_url: &'a Url,
     pub(super) crawled_urls: &'a [Url],
     pub(super) form_actions: &'a [Url],
@@ -88,6 +94,7 @@ where
 
     let probe_context = RuleProbeContext {
         client: context.client,
+        secondary_client: context.secondary_client,
         base_url: context.base_url,
         crawled_urls: context.crawled_urls,
         form_actions: context.form_actions,
@@ -162,6 +169,7 @@ fn active_rule_percent(current: usize, total: usize) -> i32 {
 async fn run_active_rule(ctx: RuleProbeContext<'_>, rule: &Rule) -> Vec<ScanFinding> {
     let RuleProbeContext {
         client,
+        secondary_client,
         base_url,
         crawled_urls,
         form_actions,
@@ -312,6 +320,19 @@ async fn run_active_rule(ctx: RuleProbeContext<'_>, rule: &Rule) -> Vec<ScanFind
             tokens::check_jwt_role_tamper(client, base_url, crawled_urls, rule, max_body_bytes)
                 .await
         }
+        "cross_account_access_probe" => match secondary_client {
+            Some(secondary) => {
+                access::check_cross_account_access(
+                    client,
+                    secondary,
+                    crawled_urls,
+                    rule,
+                    max_body_bytes,
+                )
+                .await
+            }
+            None => vec![],
+        },
         _ => vec![],
     }
 }

@@ -274,6 +274,8 @@ Current:
 - ad-hoc custom headers
 - one-off login flow per scan
 
+**2026-07-07 progress**: ~~role-based scan pairs~~ — done. `ScanOptions.secondaryLogin` (same `LoginConfig` shape as the primary login) authenticates a second, independent `Client`/cookie-jar in `scan_target_with_progress`. New active check `cross_account_access_probe` (`RS-ACTIVE-CROSS-ACCOUNT-IDOR`, `check_cross_account_access` in `scanner/active/access.rs`) re-requests whatever the primary account can reach (path segments/query params that look like object IDs) with the secondary account's session — a real confirmed cross-account hit, not a heuristic guess like the existing `check_idor`'s id±1 probing. Stored with the same AES-256-GCM-at-rest treatment as the primary login (`secondary_login_config`/`secondary_login_config_enc` columns, migration `003_secondary_login.sql`). Frontend: a "Second Account" toggle under Login Flow reuses the primary login's URL/fields, asking only for a second username/password. **Verified live** with a throwaway 2-account Node test app (one endpoint with a real IDOR bug, one properly ownership-checked) run in the same Docker network: fired correctly on the vulnerable endpoint, correctly silent on the protected one. Also found and fixed a real, unrelated bug while setting up this test: `RULESCAN_ALLOW_PRIVATE_TARGETS` was documented in `.env.example`/set in `.env` but never actually passed through to any container in `compose.yaml` — silently had no effect in any Docker deployment. Fixed by adding it to backend/worker/zap-worker's `environment:` blocks.
+
 Next:
 
 - credential profiles per job/target
@@ -282,7 +284,6 @@ Next:
 - session freshness indicator
 - support CSRF hidden fields and common JSON login APIs
 - optional pre-scan "auth check URL" with expected marker
-- role-based scan pairs: user A / user B for IDOR and horizontal auth checks
 
 Definition of done:
 

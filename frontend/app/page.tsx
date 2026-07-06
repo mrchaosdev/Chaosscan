@@ -85,6 +85,9 @@ export default function Home() {
   const [loginSuccessText, setLoginSuccessText] = useState("");
   const [loginFailureText, setLoginFailureText] = useState("");
   const [loginExtraFieldsText, setLoginExtraFieldsText] = useState("");
+  const [secondAccountEnabled, setSecondAccountEnabled] = useState(false);
+  const [secondUsername, setSecondUsername] = useState("");
+  const [secondPassword, setSecondPassword] = useState("");
   const [customerName, setCustomerName] = useState(() =>
     typeof window === "undefined"
       ? ""
@@ -256,6 +259,19 @@ export default function Home() {
       failureText: loginFailureText,
       extraFieldsText: loginExtraFieldsText
     });
+    const secondaryLogin = buildLoginConfig({
+      enabled: loginFlowEnabled && secondAccountEnabled,
+      loginUrl,
+      method: loginMethod,
+      usernameField: loginUsernameField,
+      passwordField: loginPasswordField,
+      username: secondUsername,
+      password: secondPassword,
+      successUrl: loginSuccessUrl,
+      successText: loginSuccessText,
+      failureText: loginFailureText,
+      extraFieldsText: loginExtraFieldsText
+    });
 
     if (scanEngine === "zap" && (login || Object.keys(customHeaders).length > 0)) {
       setStatus("error");
@@ -289,7 +305,8 @@ export default function Home() {
           scopeHosts: parseScopeHosts(scopeHostsText),
           scopeNotes,
           customHeaders,
-          login
+          login,
+          secondaryLogin
         })
       });
       const payload = (await res.json()) as ScanJobResponse & { error?: string };
@@ -672,6 +689,36 @@ export default function Home() {
                         spellCheck={false}
                       />
                     </label>
+
+                    <div className="authPanelLabel authPanelSubhead wide">
+                      <KeyRound size={13} aria-hidden="true" />
+                      <span>Second Account (privilege-escalation test)</span>
+                      <label className="authInlineToggle">
+                        <input
+                          checked={secondAccountEnabled}
+                          onChange={(e) => setSecondAccountEnabled(e.target.checked)}
+                          type="checkbox"
+                        />
+                        <span>Use</span>
+                      </label>
+                    </div>
+                    {secondAccountEnabled && (
+                      <>
+                        <p className="authHint wide">
+                          Signs in with a second, unrelated account (same login form/URL above)
+                          and re-requests whatever the first account can reach - confirms
+                          horizontal privilege escalation / cross-account IDOR instead of guessing.
+                        </p>
+                        <label>
+                          <span>Username</span>
+                          <input value={secondUsername} onChange={(e) => setSecondUsername(e.target.value)} autoComplete="off" />
+                        </label>
+                        <label>
+                          <span>Password</span>
+                          <input value={secondPassword} onChange={(e) => setSecondPassword(e.target.value)} type="password" autoComplete="off" />
+                        </label>
+                      </>
+                    )}
                   </div>
                 )}
               </div>

@@ -8,7 +8,10 @@ use sqlx::{postgres::PgPoolOptions, PgPool, Row};
 use url::Url;
 use uuid::Uuid;
 
-use crate::scanner::{ScanFinding, ScanOptions, ScanReport, ScannedPage};
+use crate::scanner::{LoginConfig, ScanFinding, ScanOptions, ScanReport, ScannedPage};
+
+/// (custom_headers, login, secondary_login) decoded from a claimed scan job row.
+type DecodedJobCredentials = (HashMap<String, String>, Option<LoginConfig>, Option<LoginConfig>);
 
 #[derive(Clone)]
 pub struct Database {
@@ -281,6 +284,8 @@ impl Database {
             .unwrap_or(serde_json::Value::Object(Default::default()));
         let login_value =
             serde_json::to_value(&draft.options.login).unwrap_or(serde_json::Value::Null);
+        let secondary_login_value = serde_json::to_value(&draft.options.secondary_login)
+            .unwrap_or(serde_json::Value::Null);
 
         let (headers_json, headers_enc) = match credential_key {
             Some(key) => (
@@ -302,6 +307,16 @@ impl Database {
             ),
             _ => (sanitize_json_value(login_value), None),
         };
+        let (secondary_login_json, secondary_login_enc) = match credential_key {
+            Some(key) if !secondary_login_value.is_null() => (
+                serde_json::Value::Null,
+                Some(
+                    crate::crypto::encrypt_json(key, &secondary_login_value)
+                        .context("failed to encrypt secondary_login_config")?,
+                ),
+            ),
+            _ => (sanitize_json_value(secondary_login_value), None),
+        };
 
         let scope_hosts_json = serde_json::to_value(sanitize_string_slice(draft.scope_hosts))?;
         sqlx::query(
@@ -310,6 +325,7 @@ impl Database {
                 id, target_url, created_by, engagement_id, customer_name, engagement_name,
                 authorized_by, scope_hosts, status, scan_engine, active_checks, max_pages,
                 authorized, custom_headers, login_config, custom_headers_enc, login_config_enc,
+                secondary_login_config, secondary_login_config_enc,
                 progress_percent, progress_phase, pages_seen,
                 estimated_total_pages, progress_message, last_progress_at, finding_count,
                 critical_count, high_count, medium_count, low_count, pages, queued_at,
@@ -317,6 +333,7 @@ impl Database {
             )
             VALUES (
                 $1, $2, $3, $4, $5, $6, $7, $8, 'queued', $9, $10, $11, $12, $13, $14, $15, $16,
+                $17, $18,
                 0, 'queued', 0, $11, 'Queued for worker', now(), 0, 0, 0, 0, 0,
                 '[]'::jsonb, now(), now(), now()
             );
@@ -338,6 +355,8 @@ impl Database {
         .bind(login_json)
         .bind(headers_enc)
         .bind(login_enc)
+        .bind(secondary_login_json)
+        .bind(secondary_login_enc)
         .execute(&self.pool)
         .await?;
         Ok(id)
@@ -522,6 +541,7 @@ impl Database {
                       scan_runs.active_checks, scan_runs.max_pages, scan_runs.authorized,
                       scan_runs.custom_headers, scan_runs.login_config,
                       scan_runs.custom_headers_enc, scan_runs.login_config_enc,
+                      scan_runs.secondary_login_config, scan_runs.secondary_login_config_enc,
                       scan_runs.scan_engine, scan_runs.engagement_id;
             "#,
         )
@@ -534,7 +554,7 @@ impl Database {
 
         let job_id: Uuid = row.try_get("id")?;
 
-        let decoded = (|| -> Result<(HashMap<String, String>, Option<crate::scanner::LoginConfig>)> {
+        let decoded = (|| -> Result<DecodedJobCredentials> {
             let custom_headers = match row.try_get::<Option<String>, _>("custom_headers_enc")? {
                 Some(enc) => {
                     let key = credential_key.context(
@@ -567,7 +587,7 @@ impl Database {
                     )
                 }
                 None => row
-                    .try_get::<Option<sqlx::types::Json<crate::scanner::LoginConfig>>, _>(
+                    .try_get::<Option<sqlx::types::Json<LoginConfig>>, _>(
                         "login_config",
                     )
                     .ok()
@@ -575,10 +595,31 @@ impl Database {
                     .map(|j| j.0),
             };
 
-            Ok((custom_headers, login))
+            let secondary_login = match row.try_get::<Option<String>, _>("secondary_login_config_enc")? {
+                Some(enc) => {
+                    let key = credential_key.context(
+                        "scan job has encrypted secondary_login_config but no RULESCAN_CREDENTIAL_KEY is configured",
+                    )?;
+                    let value = crate::crypto::decrypt_json(key, &enc)
+                        .context("failed to decrypt secondary_login_config")?;
+                    Some(
+                        serde_json::from_value(value)
+                            .context("decrypted secondary_login_config is not valid")?,
+                    )
+                }
+                None => row
+                    .try_get::<Option<sqlx::types::Json<LoginConfig>>, _>(
+                        "secondary_login_config",
+                    )
+                    .ok()
+                    .flatten()
+                    .map(|j| j.0),
+            };
+
+            Ok((custom_headers, login, secondary_login))
         })();
 
-        let (custom_headers, login) = match decoded {
+        let (custom_headers, login, secondary_login) = match decoded {
             Ok(value) => value,
             Err(error) => {
                 let message = format!("Worker error: {error:#}");
@@ -600,6 +641,7 @@ impl Database {
                 engine: row.try_get("scan_engine")?,
                 custom_headers,
                 login,
+                secondary_login,
             },
         }))
     }
@@ -1496,6 +1538,7 @@ impl Database {
                 engine: row.try_get("scan_engine")?,
                 custom_headers: Default::default(),
                 login: None,
+                secondary_login: None,
             },
             pages,
             findings,

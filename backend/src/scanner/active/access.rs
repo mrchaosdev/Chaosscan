@@ -961,3 +961,196 @@ pub(super) async fn check_mass_assignment(
 
     findings
 }
+
+/// Tests horizontal privilege escalation directly, rather than heuristically:
+/// whatever the primary (first-configured) account can reach is re-requested
+/// with a second, independently authenticated account's session. If the
+/// second account also gets a real (non-denied) response, that's a confirmed
+/// cross-account access-control violation, not a guess — much stronger
+/// evidence than the id+1/-1 heuristic in `check_idor`, since it's a real
+/// second identity rather than an assumed adjacent object.
+pub(super) async fn check_cross_account_access(
+    primary_client: &Client,
+    secondary_client: &Client,
+    crawled_urls: &[Url],
+    rule: &Rule,
+    max_body_bytes: usize,
+) -> Vec<ScanFinding> {
+    let mut findings = Vec::new();
+    let mut probed: HashSet<String> = HashSet::new();
+    let mut probes_done = 0usize;
+    const MAX_PROBES: usize = 25;
+
+    for url in crawled_urls {
+        if probes_done >= MAX_PROBES {
+            break;
+        }
+        if !url_looks_like_object_reference(url) {
+            continue;
+        }
+        let dedupe_key = format!("{}?{}", url.path(), url.query().unwrap_or(""));
+        if !probed.insert(dedupe_key) {
+            continue;
+        }
+        probes_done += 1;
+
+        // Baseline: confirm the primary account can actually reach this
+        // resource right now (not stale crawl data).
+        let Ok(primary_resp) = primary_client.get(url.clone()).send().await else {
+            continue;
+        };
+        if primary_resp.status().as_u16() != 200 {
+            continue;
+        }
+        let Ok(primary_bytes) = primary_resp.bytes().await else {
+            continue;
+        };
+        if primary_bytes.len() < 100 {
+            continue; // too small to be meaningful account-scoped data
+        }
+
+        let Ok(secondary_resp) = secondary_client.get(url.clone()).send().await else {
+            continue;
+        };
+        let secondary_status = secondary_resp.status().as_u16();
+        let secondary_headers = secondary_resp.headers().clone();
+        let secondary_body = response_text(secondary_resp, max_body_bytes).await;
+
+        if secondary_status != 200
+            || secondary_body.len() < 100
+            || looks_like_access_denied(&secondary_body)
+        {
+            continue;
+        }
+
+        let mut cross_finding = finding(
+            rule,
+            url,
+            None,
+            "active probe",
+            format!(
+                "A second, independently authenticated account could access {url} \
+(HTTP {secondary_status}, {} bytes) — expected this resource to be scoped to the first account only.",
+                secondary_body.len()
+            ),
+        );
+        set_http_evidence(
+            &mut cross_finding,
+            "GET",
+            url,
+            None,
+            secondary_status,
+            &secondary_headers,
+            &secondary_body,
+        );
+        findings.push(cross_finding);
+    }
+
+    findings
+}
+
+fn url_looks_like_object_reference(url: &Url) -> bool {
+    let path_has_id = url.path().split('/').filter(|s| !s.is_empty()).any(|seg| {
+        seg.parse::<u64>()
+            .map(|n| n > 0 && n < 10_000_000)
+            .unwrap_or(false)
+            || looks_like_uuid(seg)
+    });
+    if path_has_id {
+        return true;
+    }
+
+    let id_params = [
+        "id",
+        "user_id",
+        "account_id",
+        "customer_id",
+        "order_id",
+        "product_id",
+        "item_id",
+        "post_id",
+        "doc_id",
+        "record_id",
+        "uid",
+        "pid",
+        "oid",
+        "aid",
+    ];
+    url.query_pairs()
+        .any(|(key, _)| id_params.contains(&key.to_lowercase().as_str()))
+}
+
+fn looks_like_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.chars().enumerate().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn looks_like_access_denied(body: &str) -> bool {
+    let lower = body.to_lowercase();
+    lower.contains("access denied")
+        || lower.contains("access is denied")
+        || lower.contains("forbidden")
+        || lower.contains("unauthorized")
+        || lower.contains("permission denied")
+        || (lower.contains("login") && lower.contains("password") && lower.contains("<form"))
+}
+
+#[cfg(test)]
+mod cross_account_tests {
+    use super::*;
+
+    #[test]
+    fn numeric_path_segment_looks_like_object_reference() {
+        let url = Url::parse("https://example.test/orders/482").unwrap();
+        assert!(url_looks_like_object_reference(&url));
+    }
+
+    #[test]
+    fn uuid_path_segment_looks_like_object_reference() {
+        let url = Url::parse("https://example.test/orders/550e8400-e29b-41d4-a716-446655440000")
+            .unwrap();
+        assert!(url_looks_like_object_reference(&url));
+    }
+
+    #[test]
+    fn known_id_query_param_looks_like_object_reference() {
+        let url = Url::parse("https://example.test/api/invoice?user_id=42").unwrap();
+        assert!(url_looks_like_object_reference(&url));
+    }
+
+    #[test]
+    fn plain_page_does_not_look_like_object_reference() {
+        let url = Url::parse("https://example.test/about-us").unwrap();
+        assert!(!url_looks_like_object_reference(&url));
+    }
+
+    #[test]
+    fn zero_and_oversized_ids_are_not_object_references() {
+        let zero = Url::parse("https://example.test/items/0").unwrap();
+        assert!(!url_looks_like_object_reference(&zero));
+        let huge = Url::parse("https://example.test/items/17182736450").unwrap();
+        assert!(!url_looks_like_object_reference(&huge));
+    }
+
+    #[test]
+    fn detects_access_denied_style_bodies() {
+        assert!(looks_like_access_denied("403 Forbidden: you do not have access"));
+        assert!(looks_like_access_denied("Access Denied"));
+        assert!(looks_like_access_denied(
+            "<form>Please login</form> username password required"
+        ));
+    }
+
+    #[test]
+    fn does_not_flag_ordinary_account_page() {
+        assert!(!looks_like_access_denied(
+            "<h1>Order #482</h1><p>Shipped to 123 Main St</p>"
+        ));
+    }
+}

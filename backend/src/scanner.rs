@@ -49,6 +49,12 @@ pub struct ScanOptions {
     pub custom_headers: HashMap<String, String>,
     #[serde(default, skip_serializing)]
     pub login: Option<LoginConfig>,
+    /// A second account's login, used only by `cross_account_access_probe` to
+    /// test horizontal privilege escalation: whichever resources the primary
+    /// session can reach are re-requested with this session to see if a
+    /// second, unrelated account can also reach them.
+    #[serde(default, skip_serializing)]
+    pub secondary_login: Option<LoginConfig>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -71,6 +77,8 @@ pub struct ScanRequest {
     pub custom_headers: HashMap<String, String>,
     #[serde(default)]
     pub login: Option<LoginConfig>,
+    #[serde(default)]
+    pub secondary_login: Option<LoginConfig>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -197,6 +205,47 @@ where
         })
         .await;
     }
+
+    // A second account's session, used only to test whether it can reach
+    // resources scoped to the first account (horizontal privilege
+    // escalation / cross-account IDOR). Deliberately a clean client with no
+    // custom_headers from the primary session, since those may themselves
+    // carry the primary account's identity (e.g. a manually-set
+    // Authorization header), which would defeat the point of a second,
+    // independent session.
+    let secondary_client = if let Some(secondary_login) = options.secondary_login.as_ref() {
+        let redirect_scope = scope_policy.clone();
+        let secondary = Client::builder()
+            .timeout(Duration::from_secs(config.timeout_secs))
+            .redirect(Policy::custom(move |attempt| {
+                if redirect_scope.should_follow_redirect(attempt.url(), attempt.previous().len()) {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }))
+            .user_agent("RuleScan/0.1 authorized-security-assessment")
+            .cookie_store(true)
+            .build()
+            .context("failed to build secondary HTTP client")?;
+
+        on_progress(ScanProgressEvent {
+            phase: "authenticating".to_string(),
+            percent: 2,
+            pages_seen: 0,
+            pages_total: options.max_pages,
+            message: format!(
+                "Signing in second account as {}",
+                safe_username(&secondary_login.username)
+            ),
+        })
+        .await;
+
+        authenticate_client(&secondary, &base_url, secondary_login, config.max_body_bytes).await?;
+        Some(secondary)
+    } else {
+        None
+    };
 
     let mut queue = VecDeque::from([base_url.clone()]);
     for seed in discover_seed_urls(
@@ -432,6 +481,7 @@ where
         .await;
         let active_context = ActiveCheckContext {
             client: &client,
+            secondary_client: secondary_client.as_ref(),
             base_url: &base_url,
             crawled_urls: &crawled_urls,
             form_actions: &form_actions,
