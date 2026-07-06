@@ -160,7 +160,7 @@ pub(super) async fn check_http_methods(
                 Some("TRACE".to_string()),
                 "active probe",
                 format!(
-                    "TRACE {base_url} returned HTTP 200 Ã¢â‚¬â€ enables Cross-Site Tracing (XST)."
+                    "TRACE {base_url} returned HTTP 200 -- enables Cross-Site Tracing (XST)."
                 ),
             ));
         }
@@ -193,7 +193,7 @@ pub(super) async fn check_http_methods(
                     Some("Allow".to_string()),
                     "active probe",
                     format!(
-                        "OPTIONS returned Allow: {allow} Ã¢â‚¬â€ dangerous methods present: {}.",
+                        "OPTIONS returned Allow: {allow} -- dangerous methods present: {}.",
                         dangerous.join(", ")
                     ),
                 ));
@@ -240,7 +240,7 @@ pub(super) async fn check_cors_reflect(
         format!(
             "Probe origin ({probe_origin}) reflected in ACAO: {acao}{}.",
             if with_creds {
-                " with ACAC: true Ã¢â‚¬â€ credential leakage risk"
+                " with ACAC: true -- credential leakage risk"
             } else {
                 ""
             }
@@ -251,7 +251,7 @@ pub(super) async fn check_cors_reflect(
     Some(cors_finding)
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ Reflected XSS probe Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// --- Reflected XSS probe ---
 
 fn exposure_signal(path: &str, body: &str, headers: &HeaderMap) -> bool {
     let lower_path = path.to_lowercase();
@@ -346,7 +346,7 @@ fn exposure_signal(path: &str, body: &str, headers: &HeaderMap) -> bool {
             || content_type.contains("application/sql");
     }
 
-    // Archive / backup files Ã¢â‚¬â€ binary signatures
+    // Archive / backup files -- binary signatures
     if lower_path.ends_with(".zip")
         || lower_path.ends_with(".tar")
         || lower_path.ends_with(".tar.gz")
@@ -397,7 +397,7 @@ fn exposure_signal(path: &str, body: &str, headers: &HeaderMap) -> bool {
         return lower_body.contains("-----begin");
     }
 
-    // Package manifests Ã¢â‚¬â€ any JSON with name+version
+    // Package manifests -- any JSON with name+version
     if lower_path.ends_with("package.json") || lower_path.ends_with("composer.json") {
         return lower_body.contains("\"name\"") && lower_body.contains("\"version\"");
     }
@@ -408,7 +408,7 @@ fn exposure_signal(path: &str, body: &str, headers: &HeaderMap) -> bool {
         return lower_body.contains("version") && lower_body.len() > 200;
     }
 
-    // .htpasswd Ã¢â‚¬â€ colon-separated lines
+    // .htpasswd -- colon-separated lines
     if lower_path.ends_with(".htpasswd") {
         return body.lines().any(|l| l.len() > 10 && l.contains(':'));
     }
@@ -474,7 +474,7 @@ fn exposure_signal(path: &str, body: &str, headers: &HeaderMap) -> bool {
             || lower_body.contains("password");
     }
 
-    // elmah.axd / trace.axd Ã¢â‚¬â€ ASP.NET diagnostic
+    // elmah.axd / trace.axd -- ASP.NET diagnostic
     if lower_path.ends_with("elmah.axd") || lower_path.ends_with("trace.axd") {
         return lower_body.contains("error log")
             || lower_body.contains("application trace")
@@ -706,7 +706,7 @@ pub(super) async fn check_cors_null_active(
                 parameter: Some("Origin: null".to_string()),
                 location: "Access-Control-Allow-Origin header".to_string(),
                 evidence: format!(
-                    "Server reflects null origin Ã¢â‚¬â€ ACAO: null, ACAC: {acac}. Sandboxed iframes can make credentialed requests."
+                    "Server reflects null origin -- ACAO: null, ACAC: {acac}. Sandboxed iframes can make credentialed requests."
                 ),
                 remediation: rule.remediation.clone(),
                 references: rule.references.clone(),
@@ -771,4 +771,4 @@ pub(super) async fn check_http_smuggling(
     findings
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ Path-Based Auth Bypass Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// --- Path-Based Auth Bypass ---

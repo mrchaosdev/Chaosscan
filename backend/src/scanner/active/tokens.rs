@@ -61,7 +61,7 @@ pub(super) async fn check_jwt_weak(
             continue;
         };
 
-        // Ã¢â€â‚¬Ã¢â€â‚¬ Test 1: alg:none Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+        // --- Test 1: alg:none ---
         // Build token with alg:none header + original payload + empty signature
         let none_header = r#"{"alg":"none","typ":"JWT"}"#;
         let none_header_b64 = base64_url_encode(none_header.as_bytes());
@@ -107,13 +107,13 @@ pub(super) async fn check_jwt_weak(
                                 2000,
                             )),
                         });
-                        return findings; // confirmed Ã¢â‚¬â€ one finding is enough
+                        return findings; // confirmed -- one finding is enough
                     }
                 }
             }
         }
 
-        // Ã¢â€â‚¬Ã¢â€â‚¬ Test 2: weak HS256 secret brute-force Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+        // --- Test 2: weak HS256 secret brute-force ---
         // Only try if original token uses HS256
         if !header_str.contains("\"HS256\"")
             && !header_str.contains("\"HS384\"")
@@ -224,7 +224,7 @@ fn verify_hs256(signing_input: &[u8], expected_b64: &str, secret: &[u8]) -> bool
     computed_b64 == expected_b64
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ GraphQL Probe (active) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// --- GraphQL Probe (active) ---
 
 pub(super) async fn check_jwt_role_tamper(
     client: &Client,
@@ -299,7 +299,7 @@ pub(super) async fn check_jwt_role_tamper(
 
         let new_payload_b64 = base64_url_encode(payload.to_string().as_bytes());
 
-        // Technique A: alg:none Ã¢â‚¬â€ no signature required
+        // Technique A: alg:none -- no signature required
         let none_header = base64_url_encode(b"{\"alg\":\"none\",\"typ\":\"JWT\"}");
         let tampered_none = format!("{none_header}.{new_payload_b64}.");
 

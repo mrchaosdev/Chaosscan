@@ -395,9 +395,9 @@ fn check_cors_wildcard(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<Scan
         .map(|v| v.trim().eq_ignore_ascii_case("true"))
         .unwrap_or(false);
     let evidence = if with_creds {
-        "Access-Control-Allow-Origin: * combined with Access-Control-Allow-Credentials: true Ã¢â‚¬â€ any origin can make credentialed cross-origin requests.".to_string()
+        "Access-Control-Allow-Origin: * combined with Access-Control-Allow-Credentials: true -- any origin can make credentialed cross-origin requests.".to_string()
     } else {
-        "Access-Control-Allow-Origin: * Ã¢â‚¬â€ any origin may read this response.".to_string()
+        "Access-Control-Allow-Origin: * -- any origin may read this response.".to_string()
     };
     findings.push(finding(rule, &page.url, None, "response header", evidence));
 }
@@ -423,7 +423,7 @@ fn check_session_in_url(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<Sca
                 &page.url,
                 Some(key.to_string()),
                 "url query parameter",
-                format!("Session identifier '{key}' transmitted in URL Ã¢â‚¬â€ visible in access logs, Referer headers, and browser history."),
+                format!("Session identifier '{key}' transmitted in URL -- visible in access logs, Referer headers, and browser history."),
             ));
             return;
         }
@@ -461,7 +461,7 @@ fn check_cache_no_store(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<Sca
         let evidence = if cc.is_empty() {
             "Cache-Control header absent on page with authenticated content.".to_string()
         } else {
-            format!("Cache-Control: {cc} Ã¢â‚¬â€ does not include no-store or private.")
+            format!("Cache-Control: {cc} -- does not include no-store or private.")
         };
         findings.push(finding(
             rule,
@@ -557,56 +557,56 @@ fn check_subdomain_takeover_passive(
     let sigs: &[(&str, &str)] = &[
         (
             "there isn't a github pages site here",
-            "GitHub Pages Ã¢â‚¬â€ unclaimed repository",
+            "GitHub Pages -- unclaimed repository",
         ),
-        ("no such app", "Heroku Ã¢â‚¬â€ unclaimed app"),
-        ("no such app.", "Heroku Ã¢â‚¬â€ unclaimed app"),
-        ("nosuchbucket", "AWS S3 Ã¢â‚¬â€ unclaimed bucket"),
+        ("no such app", "Heroku -- unclaimed app"),
+        ("no such app.", "Heroku -- unclaimed app"),
+        ("nosuchbucket", "AWS S3 -- unclaimed bucket"),
         (
             "the specified bucket does not exist",
-            "AWS S3 Ã¢â‚¬â€ unclaimed bucket",
+            "AWS S3 -- unclaimed bucket",
         ),
         (
             "repository not found",
-            "Bitbucket Pages Ã¢â‚¬â€ unclaimed repository",
+            "Bitbucket Pages -- unclaimed repository",
         ),
-        ("not found - request id:", "Netlify Ã¢â‚¬â€ unclaimed site"),
+        ("not found - request id:", "Netlify -- unclaimed site"),
         (
             "fastly error: unknown domain",
-            "Fastly Ã¢â‚¬â€ unclaimed CDN origin",
+            "Fastly -- unclaimed CDN origin",
         ),
         (
             "sorry, this shop is currently unavailable",
-            "Shopify Ã¢â‚¬â€ unclaimed store",
+            "Shopify -- unclaimed store",
         ),
         (
             "this uservoice subdomain is currently available",
-            "UserVoice Ã¢â‚¬â€ unclaimed instance",
+            "UserVoice -- unclaimed instance",
         ),
         (
             "this domain is not configured",
-            "Zendesk Ã¢â‚¬â€ unclaimed help center",
+            "Zendesk -- unclaimed help center",
         ),
-        ("help center closed", "Zendesk Ã¢â‚¬â€ help center closed"),
-        ("project not found", "Surge.sh Ã¢â‚¬â€ unclaimed project"),
+        ("help center closed", "Zendesk -- help center closed"),
+        ("project not found", "Surge.sh -- unclaimed project"),
         (
             "page not found - squarespace",
-            "Squarespace Ã¢â‚¬â€ unclaimed site",
+            "Squarespace -- unclaimed site",
         ),
         (
             "404 web site not found",
-            "Azure App Service Ã¢â‚¬â€ unclaimed site",
+            "Azure App Service -- unclaimed site",
         ),
         (
             "web app you have attempted to reach is not available",
-            "Azure Ã¢â‚¬â€ unclaimed web app",
+            "Azure -- unclaimed web app",
         ),
         (
             "the request could not be satisfied",
-            "AWS CloudFront Ã¢â‚¬â€ origin misconfigured",
+            "AWS CloudFront -- origin misconfigured",
         ),
-        ("doesn't exist", "Ghost Ã¢â‚¬â€ unclaimed blog"),
-        ("unrecognized domain", "Unbounce Ã¢â‚¬â€ unclaimed page"),
+        ("doesn't exist", "Ghost -- unclaimed blog"),
+        ("unrecognized domain", "Unbounce -- unclaimed page"),
     ];
 
     let requires_corroboration: &[(&str, &str)] = &[
@@ -633,7 +633,7 @@ fn check_subdomain_takeover_passive(
                 "passive",
                 format!(
                     "Subdomain takeover possible: {service}. \
-Page contains '{}' Ã¢â‚¬â€ this domain may be claimable on the hosting provider.",
+Page contains '{}' -- this domain may be claimable on the hosting provider.",
                     sig
                 ),
             ));
@@ -642,7 +642,7 @@ Page contains '{}' Ã¢â‚¬â€ this domain may be claimable on the hostin
     }
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ IDOR probe Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// --- IDOR probe ---
 
 fn check_jwt_storage_detect(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<ScanFinding>) {
     // Detect setItem calls with JWT-like key names in inline JS
@@ -863,7 +863,7 @@ fn check_debug_mode(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<ScanFin
                 url: page.url.to_string(),
                 parameter: Some((*hdr).to_string()),
                 location: "HTTP response header".to_string(),
-                evidence: format!("{hdr}: {val} Ã¢â‚¬â€ {desc}"),
+                evidence: format!("{hdr}: {val} -- {desc}"),
                 remediation: rule.remediation.clone(),
                 references: rule.references.clone(),
                 evidence_request: None,
@@ -929,7 +929,7 @@ fn check_cors_null_passive(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<
             parameter: Some("Access-Control-Allow-Origin".to_string()),
             location: "HTTP response header".to_string(),
             evidence:
-                "Access-Control-Allow-Origin: null Ã¢â‚¬â€ sandboxed iframes can bypass CORS"
+                "Access-Control-Allow-Origin: null -- sandboxed iframes can bypass CORS"
                     .to_string(),
             remediation: rule.remediation.clone(),
             references: rule.references.clone(),

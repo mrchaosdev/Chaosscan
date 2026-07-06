@@ -48,7 +48,7 @@ pub(super) async fn check_rate_limiting(
     }
 
     'targets: for target in &targets {
-        // Quick existence check Ã¢â‚¬â€ skip 404
+        // Quick existence check -- skip 404
         let Ok(init) = client.get(target.clone()).send().await else {
             continue;
         };
@@ -99,7 +99,7 @@ pub(super) async fn check_rate_limiting(
                 None,
                 "active probe",
                 format!(
-                    "No rate limiting after {REQUEST_COUNT} rapid POST requests Ã¢â‚¬â€ \
+                    "No rate limiting after {REQUEST_COUNT} rapid POST requests -- \
 brute-force attacks on this endpoint may be feasible"
                 ),
             );
@@ -124,7 +124,7 @@ brute-force attacks on this endpoint may be feasible"
     findings
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ OS Command injection probe Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// --- OS Command injection probe ---
 
 pub(super) async fn check_idor(
     client: &Client,
@@ -175,7 +175,7 @@ pub(super) async fn check_idor(
             break;
         }
 
-        // Ã¢â€â‚¬Ã¢â€â‚¬ Path-segment IDOR (/users/123, /orders/456/items) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+        // --- Path-segment IDOR (/users/123, /orders/456/items) ---
         let path = url.path().to_string();
         let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
 
@@ -277,7 +277,7 @@ pub(super) async fn check_idor(
             break;
         }
 
-        // Ã¢â€â‚¬Ã¢â€â‚¬ Query-param IDOR (?id=123, ?order_id=456) Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+        // --- Query-param IDOR (?id=123, ?order_id=456) ---
         let pairs: Vec<(String, String)> = url
             .query_pairs()
             .map(|(k, v)| (k.into_owned(), v.into_owned()))
@@ -391,7 +391,7 @@ fn body_differs_meaningfully(a: &str, b: &str) -> bool {
     snippet_a != snippet_b
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ XXE probe Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// --- XXE probe ---
 
 pub(super) async fn check_default_creds(
     client: &Client,
@@ -495,7 +495,7 @@ pub(super) async fn check_default_creds(
                     parameter: Some(format!("{user_field}={user_val}&{pass_field}={pass_val}")),
                     location: path.to_string(),
                     evidence: format!(
-                        "Login succeeded with {user_field}='{user_val}' / {pass_field}='{pass_val}' Ã¢â‚¬â€ HTTP {status}, redirected to '{final_url}'"
+                        "Login succeeded with {user_field}='{user_val}' / {pass_field}='{pass_val}' -- HTTP {status}, redirected to '{final_url}'"
                     ),
                     remediation: rule.remediation.clone(),
                     references: rule.references.clone(),
@@ -637,7 +637,7 @@ pub(super) async fn check_path_auth_bypass(
         "/actuator/env",
     ];
 
-    // (suffix, description) Ã¢â‚¬â€ appended after the protected path
+    // (suffix, description) -- appended after the protected path
     let bypass_variants: &[(&str, &str)] = &[
         ("//", "double-slash path segment"),
         ("/./", "dot-segment normalization"),
@@ -691,9 +691,9 @@ pub(super) async fn check_path_auth_bypass(
                 confidence: "high".to_string(),
                 url: bypass_url.clone(),
                 parameter: Some((*desc).to_string()),
-                location: format!("{protected_path} Ã¢â€ â€™ {protected_path}{variant}"),
+                location: format!("{protected_path} -- {protected_path}{variant}"),
                 evidence: format!(
-                    "Auth bypass ({desc}): {protected_path} Ã¢â€ â€™ {base_status} (blocked), {protected_path}{variant} Ã¢â€ â€™ 200 ({} bytes)",
+                    "Auth bypass ({desc}): {protected_path} -- {base_status} (blocked), {protected_path}{variant} -- 200 ({} bytes)",
                     snippet.len()
                 ),
                 remediation: rule.remediation.clone(),
@@ -724,7 +724,7 @@ pub(super) async fn check_path_auth_bypass(
                         parameter: Some("case-insensitive path".to_string()),
                         location: format!("{protected_path} vs {upper_path}"),
                         evidence: format!(
-                            "Case-sensitivity bypass: {protected_path} Ã¢â€ â€™ {base_status} (blocked), {upper_path} Ã¢â€ â€™ 200"
+                            "Case-sensitivity bypass: {protected_path} -- {base_status} (blocked), {upper_path} -- 200"
                         ),
                         remediation: rule.remediation.clone(),
                         references: rule.references.clone(),
@@ -740,7 +740,7 @@ pub(super) async fn check_path_auth_bypass(
     findings
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ Mass Assignment Probe Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// --- Mass Assignment Probe ---
 
 pub(super) async fn check_mass_assignment(
     client: &Client,
@@ -787,7 +787,7 @@ pub(super) async fn check_mass_assignment(
     ];
 
     let mut endpoints: Vec<String> = Vec::new();
-    // From crawled URLs Ã¢â‚¬â€ API paths
+    // From crawled URLs -- API paths
     for url in crawled_urls {
         let p = url.path().to_lowercase();
         if p.starts_with("/api/")
@@ -904,7 +904,7 @@ pub(super) async fn check_mass_assignment(
                     parameter: Some(format!("{method} /role,isAdmin")),
                     location: "JSON response body".to_string(),
                     evidence: format!(
-                        "Possible mass assignment: {method} with admin role fields Ã¢â€ â€™ HTTP {status}, response contains privileged role indicator: {}",
+                        "Possible mass assignment: {method} with admin role fields -- HTTP {status}, response contains privileged role indicator: {}",
                         sample(body_str, 150)
                     ),
                     remediation: rule.remediation.clone(),
@@ -941,7 +941,7 @@ pub(super) async fn check_mass_assignment(
                         parameter: Some(format!("{method} /role,isAdmin,permissions")),
                         location: "HTTP status differential".to_string(),
                         evidence: format!(
-                            "Mass assignment auth bypass: empty body Ã¢â€ â€™ {check_status}, body with privilege fields (role=admin,isAdmin=true) Ã¢â€ â€™ {status}"
+                            "Mass assignment auth bypass: empty body -- {check_status}, body with privilege fields (role=admin,isAdmin=true) -- {status}"
                         ),
                         remediation: rule.remediation.clone(),
                         references: rule.references.clone(),

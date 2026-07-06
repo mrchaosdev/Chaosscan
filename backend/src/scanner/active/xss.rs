@@ -66,7 +66,7 @@ pub(super) async fn check_reflected_xss(
     cases.truncate(80);
 
     'outer: for (url, orig_pairs, probe_key) in &cases {
-        // Ã¢â€â‚¬Ã¢â€â‚¬ Step 1: confirm reflection with a safe nonce Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+        // --- Step 1: confirm reflection with a safe nonce ---
         let nonce_val = format!("{nonce}{probe_key}");
         let nonce_url = build_probe_url(url, orig_pairs, probe_key, &nonce_val);
 
@@ -91,7 +91,7 @@ pub(super) async fn check_reflected_xss(
             continue;
         }
 
-        // Ã¢â€â‚¬Ã¢â€â‚¬ Step 2: probe with dangerous chars, check if unescaped Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+        // --- Step 2: probe with dangerous chars, check if unescaped ---
         let xss_val = format!("{nonce}<\"'>");
         let xss_url = build_probe_url(url, orig_pairs, probe_key, &xss_val);
         let xss_url_str = xss_url.to_string();
@@ -103,7 +103,7 @@ pub(super) async fn check_reflected_xss(
         let Ok(b2) = r2.bytes().await else { continue };
         let body2 = String::from_utf8_lossy(&b2[..b2.len().min(max_body_bytes)]);
 
-        // Unescaped '<' means HTML injection Ã¢â€ â€™ XSS
+        // Unescaped '<' means HTML injection -- XSS
         let raw_lt = format!("{nonce}<");
         let safe_lt = format!("{nonce}&lt;");
         if body2.contains(raw_lt.as_str()) && !body2.contains(safe_lt.as_str()) {
@@ -113,7 +113,7 @@ pub(super) async fn check_reflected_xss(
             findings.push(finding(
                 rule, url, Some(probe_key.clone()), "active probe",
                 format!(
-                    "Parameter '{probe_key}' reflects unescaped '<' in HTML Ã¢â‚¬â€ XSS injection likely: ...{}...",
+                    "Parameter '{probe_key}' reflects unescaped '<' in HTML -- XSS injection likely: ...{}...",
                     sample(&body2[start..end], 200)
                 ),
             ));
@@ -124,7 +124,7 @@ pub(super) async fn check_reflected_xss(
             break 'outer;
         }
 
-        // Unescaped '"' in an attribute context Ã¢â€ â€™ attribute injection / XSS
+        // Unescaped '"' in an attribute context -- attribute injection / XSS
         let raw_dq = format!("{nonce}\"");
         if body2.contains(raw_dq.as_str()) {
             let idx = body2.find(raw_dq.as_str()).unwrap_or(0);
@@ -133,7 +133,7 @@ pub(super) async fn check_reflected_xss(
             findings.push(finding(
                 rule, url, Some(probe_key.clone()), "active probe",
                 format!(
-                    "Parameter '{probe_key}' reflects unescaped '\"' in attribute context Ã¢â‚¬â€ XSS possible: ...{}...",
+                    "Parameter '{probe_key}' reflects unescaped '\"' in attribute context -- XSS possible: ...{}...",
                     sample(&body2[start..end], 200)
                 ),
             ));
@@ -144,7 +144,7 @@ pub(super) async fn check_reflected_xss(
             break 'outer;
         }
 
-        // Ã¢â€â‚¬Ã¢â€â‚¬ Step 3: JS context check Ã¢â‚¬â€ nonce in <script> block without escaping Ã¢â€â‚¬Ã¢â€â‚¬
+        // --- Step 3: JS context check -- nonce in <script> block without escaping ---
         // Inject a JS-breaking payload and check if it appears inside script tags
         let js_val = format!("{nonce}'-alert(1)-'");
         let js_url = build_probe_url(url, orig_pairs, probe_key, &js_val);
@@ -169,7 +169,7 @@ pub(super) async fn check_reflected_xss(
                 findings.push(finding(
                     rule, url, Some(probe_key.clone()), "active probe",
                     format!(
-                        "Parameter '{probe_key}' reflects unescaped value inside <script> block Ã¢â‚¬â€ JS injection / XSS: ...{}...",
+                        "Parameter '{probe_key}' reflects unescaped value inside <script> block -- JS injection / XSS: ...{}...",
                         sample(&body3[start..end], 200)
                     ),
                 ));
@@ -192,7 +192,7 @@ pub(super) async fn check_reflected_xss(
     findings
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ Rate limiting probe Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// --- Rate limiting probe ---
 
 pub(super) async fn check_reflected_xss_forms(
     client: &Client,
@@ -475,4 +475,4 @@ pub(super) async fn check_stored_xss(
     findings
 }
 
-// Ã¢â€â‚¬Ã¢â€â‚¬ IDOR probe Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+// --- IDOR probe ---
