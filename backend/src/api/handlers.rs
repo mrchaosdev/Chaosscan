@@ -605,6 +605,20 @@ fn render_markdown_report(report: &StoredScanReport) -> String {
     if let Some(authorized_by) = &report.authorized_by {
         output.push_str(&format!("**Authorized by:** {}\n\n", authorized_by));
     }
+    if !report.scope_hosts.is_empty() {
+        output.push_str(&format!(
+            "**Scope hosts:** {}\n\n",
+            report.scope_hosts.join(", ")
+        ));
+    }
+    output.push_str(&format!(
+        "**Authorization:** {}\n\n",
+        if report.authorized {
+            "Confirmed authorized scope"
+        } else {
+            "Not marked authorized"
+        }
+    ));
     output.push_str(&format!("**Engine:** `{}`\n\n", report.scan_engine));
     if report.options.active_checks || report.scan_engine == "zap" {
         output.push_str("**Assessment note:** Active findings are automated scanner results and should be validated before final risk acceptance.\n\n");
@@ -659,6 +673,25 @@ fn render_markdown_report(report: &StoredScanReport) -> String {
             }
         }
         output.push('\n');
+    }
+
+    let evidence_entries: Vec<(usize, &StoredScanFinding)> = report
+        .findings
+        .iter()
+        .enumerate()
+        .filter(|(_, finding)| finding.evidence_request.is_some() || finding.evidence_response.is_some())
+        .collect();
+    if !evidence_entries.is_empty() {
+        output.push_str("## Evidence Appendix\n\n");
+        for (index, finding) in evidence_entries {
+            output.push_str(&format!("### {}. {}\n\n", index + 1, finding.title));
+            if let Some(request) = &finding.evidence_request {
+                output.push_str(&format!("**Request:**\n\n```\n{request}\n```\n\n"));
+            }
+            if let Some(response) = &finding.evidence_response {
+                output.push_str(&format!("**Response:**\n\n```\n{response}\n```\n\n"));
+            }
+        }
     }
 
     output

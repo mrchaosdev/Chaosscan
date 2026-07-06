@@ -48,6 +48,7 @@ pub(super) fn evaluate_passive_rules(page: &PageSnapshot, rules: &RuleSet) -> Ve
             "cors_null_passive" => check_cors_null_passive(page, rule, &mut findings),
             "email_disclosure" => check_email_disclosure(page, rule, &mut findings),
             "internal_path_disclosure" => check_internal_path_disclosure(page, rule, &mut findings),
+            "sensitive_data_exposure" => check_sensitive_data_exposure(page, rule, &mut findings),
             _ => {}
         }
     }
@@ -1031,6 +1032,131 @@ fn check_internal_path_disclosure(
     }
 }
 
-// Ã¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢Â
-// NEW ACTIVE CHECKS
-// Ã¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢Â
+/// Sensitive-data patterns worth flagging wherever a response body echoes
+/// them — API responses in particular, but this doesn't restrict itself to
+/// `application/json` since HTML/JS bodies leak the same secrets. Each entry
+/// is `(regex, description, confidence)`; confidence reflects how specific
+/// the pattern is (an AWS key ID or a PEM header basically can't be a false
+/// positive; a generic `apiKey: "..."` assignment often is one — plenty of
+/// front-end code embeds a legitimately-public key like a Maps or Stripe
+/// publishable key under that same name).
+fn sensitive_data_patterns() -> Vec<(regex::Regex, &'static str, &'static str)> {
+    vec![
+        (
+            regex::Regex::new(r"AKIA[0-9A-Z]{16}").expect("regex"),
+            "AWS access key ID",
+            "high",
+        ),
+        (
+            regex::Regex::new(r"-----BEGIN (RSA |EC |DSA |OPENSSH |)PRIVATE KEY-----")
+                .expect("regex"),
+            "Private key material",
+            "high",
+        ),
+        (
+            regex::Regex::new(
+                r#"(?i)(mongodb(\+srv)?|postgres(ql)?|mysql|redis)://[^\s'"]+:[^\s'"@/]+@[^\s'"]+"#,
+            )
+            .expect("regex"),
+            "Database connection string with embedded credentials",
+            "high",
+        ),
+        (
+            regex::Regex::new(
+                r#"(?i)(api[_-]?key|secret[_-]?key|access[_-]?token|client[_-]?secret)['"]?\s*[:=]\s*['"][A-Za-z0-9_\-]{20,}['"]"#,
+            )
+            .expect("regex"),
+            "Possible API key/secret assignment",
+            "medium",
+        ),
+    ]
+}
+
+fn check_sensitive_data_exposure(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<ScanFinding>) {
+    for (pattern, description, confidence) in sensitive_data_patterns() {
+        let Some(mat) = pattern.find(&page.body) else {
+            continue;
+        };
+        let matched = mat.as_str();
+        let redacted = if matched.len() > 12 {
+            format!("{}...{}", &matched[..6], &matched[matched.len() - 4..])
+        } else {
+            "[redacted]".to_string()
+        };
+
+        findings.push(ScanFinding {
+            id: rule.id.clone(),
+            title: rule.title.clone(),
+            severity: rule.severity.clone(),
+            confidence: confidence.to_string(),
+            url: page.url.to_string(),
+            parameter: None,
+            location: "Response body".to_string(),
+            evidence: format!("{description} found in response body: {redacted}"),
+            remediation: rule.remediation.clone(),
+            references: rule.references.clone(),
+            evidence_request: None,
+            evidence_response: None,
+        });
+        return;
+    }
+}
+
+#[cfg(test)]
+mod sensitive_data_tests {
+    use super::sensitive_data_patterns;
+
+    fn matches_any(body: &str) -> Option<&'static str> {
+        sensitive_data_patterns()
+            .into_iter()
+            .find(|(pattern, _, _)| pattern.is_match(body))
+            .map(|(_, description, _)| description)
+    }
+
+    #[test]
+    fn detects_aws_access_key_id() {
+        assert_eq!(
+            matches_any("config = { key: 'AKIAIOSFODNN7EXAMPLE' }"),
+            Some("AWS access key ID")
+        );
+    }
+
+    #[test]
+    fn detects_private_key_block() {
+        assert_eq!(
+            matches_any("-----BEGIN RSA PRIVATE KEY-----\nMIIEow...\n-----END RSA PRIVATE KEY-----"),
+            Some("Private key material")
+        );
+    }
+
+    #[test]
+    fn detects_credentialed_connection_string() {
+        assert_eq!(
+            matches_any(r#"{"db":"postgres://admin:hunter2@10.0.0.5:5432/prod"}"#),
+            Some("Database connection string with embedded credentials")
+        );
+    }
+
+    #[test]
+    fn detects_generic_secret_assignment() {
+        assert_eq!(
+            matches_any(r#"const secretKey = "sk_live_51H8xyzABCDEFGHIJKLMN";"#),
+            Some("Possible API key/secret assignment")
+        );
+    }
+
+    #[test]
+    fn does_not_flag_ordinary_prose() {
+        assert_eq!(
+            matches_any("Welcome to our API documentation. Contact support for a key."),
+            None
+        );
+    }
+
+    #[test]
+    fn connection_string_without_credentials_does_not_match() {
+        // postgres://host:5432/db has no user:pass@ segment, so it shouldn't
+        // trip the "embedded credentials" pattern specifically.
+        assert_eq!(matches_any("postgres://10.0.0.5:5432/prod"), None);
+    }
+}

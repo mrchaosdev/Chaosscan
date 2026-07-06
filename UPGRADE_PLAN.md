@@ -297,19 +297,21 @@ Current:
 - engagements group scans and dedupe findings across runs.
 - old orphan scans are backfilled into jobs by host.
 
+**2026-07-06/07 progress**: the engagement picker on the scan form (`frontend/app/page.tsx`) now lets an analyst pick an existing job from a dropdown (fetched from `/api/engagements`) instead of retyping customer/engagement name and scope hosts every time — picking one sends the real `engagementId` through to the backend (which already supported it, `handlers.rs:320-328`, but nothing in the frontend ever sent it before this). The "Run new scan" button on the job detail page now also carries `engagementId`/`customerName`/`engagementName` through its `?target=` link. This isn't full target CRUD (no dedicated target entity/scope-per-target/verification status), but it closes the concrete gap found by audit: previously reusing a "target" required retyping customer+engagement name *exactly* (typos silently created a new job). **Also done**: real job compare view — `db.rs::get_engagement_findings` now computes `comparisonStatus` ("new"/"recurring"/"fixed") for every finding relative to the engagement's most recent completed scan (only when ≥2 completed scans exist), surfaced as badges + a summary count in `customers/[id]/page.tsx`. Verified live: scanning the same target twice under one engagement showed "recurring"; scanning a different target under the same engagement showed the old target's findings as "fixed" and the new target's as "new".
+
 Next:
 
 - rename UI language consistently: Customers vs Jobs vs Engagements
-- add target CRUD API and UI
+- add target CRUD API and UI (a real target entity with its own scope/auth profile, not just an engagement matched by name)
 - add target verification status
 - add scope rules per target
 - add recurring scan schedules
-- add job compare view: new, fixed, recurring findings
+- ~~add job compare view: new, fixed, recurring findings~~ — done, see above
 - add customer-level report generation
 
 Definition of done:
 
-- Analyst creates a target once, attaches scope/auth/profile, then runs repeat scans from that target.
+- Analyst creates a target once, attaches scope/auth/profile, then runs repeat scans from that target. — partially done (can reuse an existing job via the picker; no standalone target/scope/auth profile entity yet)
 
 ### Phase 6: Browser Crawling - Medium Priority
 
@@ -381,20 +383,22 @@ Current:
 - findings include remediation and references
 - active scan note exists
 
+**2026-07-06/07 progress**: `StoredScanReport` (backend) gained `scope_hosts`/`authorized` fields (were tracked in `scan_runs` but never returned to the frontend). The HTML report (`renderHtmlReport` in `page.tsx`), the frontend Markdown export (`renderMarkdownReport`), and the backend `/api/scans/{id}/report.md` (`render_markdown_report` in `handlers.rs`) all gained a **Scope & Methodology** section (customer/engagement/authorized-by/scope hosts/authorization confirmation/engine+active-checks+page-cap summary) and an **Evidence Appendix** section listing `evidenceRequest`/`evidenceResponse` per finding — these fields already existed in the data model but were never included in any exported report before this. Verified live against a real report.md export.
+
 Next:
 
-- report templates per audience: executive, technical, retest
-- scope/methodology section
-- auth context section
-- evidence appendix
-- finding lifecycle summary
-- PDF export pipeline
+- report templates per audience: executive, technical, retest (still one shared template, just richer now)
+- ~~scope/methodology section~~ — done, see above
+- auth context section — partially covered by the scope section's authorization line; no dedicated "authenticated as role/user" summary yet (Phase 4 territory)
+- ~~evidence appendix~~ — done, see above
+- finding lifecycle summary — partially covered by the new comparisonStatus (new/recurring/fixed) work in Phase 5, not yet in the exported report itself
+- PDF export pipeline — still print-to-PDF via the browser, no dedicated pipeline
 - customer branding
 - report versioning in database
 
 Definition of done:
 
-- A report can be sent to a customer with minimal manual editing.
+- A report can be sent to a customer with minimal manual editing. — closer: scope/methodology and evidence are no longer missing, but still one template for all audiences.
 
 ### Phase 10: Observability And Operations - Medium Priority
 

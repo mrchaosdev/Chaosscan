@@ -1295,6 +1295,14 @@
       "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://cwe.mitre.org/data/definitions/200.html"]
     },
 
+    { "id": "RS-PASSIVE-SENSITIVE-DATA",
+      "title": "Sensitive Data Exposed in Response (API Key, Private Key, or Credentialed Connection String)",
+      "enabled": true, "mode": "passive", "check": "sensitive_data_exposure",
+      "severity": "high", "confidence": "medium", "params": {},
+      "remediation": "Never return credentials, private keys, or connection strings in HTTP responses. Rotate any exposed secret immediately, move configuration/secrets out of application responses and client-visible code, and use a secrets manager with least-privilege access instead of embedding credentials in source or config served to clients.",
+      "references": ["https://owasp.org/www-project-web-security-testing-guide/","https://cwe.mitre.org/data/definitions/200.html","https://cwe.mitre.org/data/definitions/522.html"]
+    },
+
     { "id": "RS-PASSIVE-BACKUP-FILE",
       "title": "Backup / Temporary File Accessible",
       "enabled": true, "mode": "active", "check": "backup_file_probe",

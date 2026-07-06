@@ -86,6 +86,8 @@ export type StoredScanReport = {
   customerName?: string | null;
   engagementName?: string | null;
   authorizedBy?: string | null;
+  scopeHosts?: string[];
+  authorized?: boolean;
   status: string;
   scanEngine?: string;
   options: {
@@ -152,6 +154,9 @@ export type AggregatedFinding = ScanFinding & {
   firstSeenAt: string;
   lastSeenAt: string;
   scanIds: string[];
+  /** "new" | "recurring" | "fixed" vs the most recent completed scan, or
+   * undefined if the job has fewer than two completed scans to compare. */
+  comparisonStatus?: "new" | "recurring" | "fixed";
 };
 
 export type EngagementDetail = {

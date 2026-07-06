@@ -84,6 +84,8 @@ pub struct StoredScanReport {
     pub customer_name: Option<String>,
     pub engagement_name: Option<String>,
     pub authorized_by: Option<String>,
+    pub scope_hosts: Vec<String>,
+    pub authorized: bool,
     pub status: String,
     pub scan_engine: String,
     pub options: ScanOptions,
@@ -189,6 +191,13 @@ pub struct AggregatedFinding {
     pub first_seen_at: String,
     pub last_seen_at: String,
     pub scan_ids: Vec<String>,
+    /// How this finding compares to the most recent completed scan in the
+    /// engagement: "new" (first appeared in that scan), "recurring" (present
+    /// in that scan and at least one earlier one), or "fixed" (present in an
+    /// earlier scan but absent from the most recent one). `None` when the
+    /// engagement has fewer than two completed scans, since there's nothing
+    /// to compare against yet.
+    pub comparison_status: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1124,6 +1133,7 @@ impl Database {
                             first_seen_at: scan_created_at.clone(),
                             last_seen_at: scan_created_at,
                             scan_ids: vec![scan_id.to_string()],
+                            comparison_status: None,
                         },
                     );
                 }
@@ -1134,6 +1144,37 @@ impl Database {
             .into_iter()
             .filter_map(|key| by_key.remove(&key))
             .collect();
+
+        let completed_scan_ids: Vec<Uuid> = sqlx::query(
+            r#"
+            SELECT id FROM scan_runs
+            WHERE engagement_id = $1 AND status = 'completed'
+            ORDER BY created_at ASC;
+            "#,
+        )
+        .bind(engagement_id)
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .map(|row| row.try_get("id"))
+        .collect::<std::result::Result<Vec<Uuid>, _>>()?;
+
+        // Only meaningful with at least two completed scans to compare;
+        // with zero or one, every finding is trivially "new" so leave the
+        // field unset rather than show a comparison that isn't one.
+        if let Some(latest_scan_id) = completed_scan_ids.last().filter(|_| completed_scan_ids.len() >= 2) {
+            let latest = latest_scan_id.to_string();
+            for finding in &mut findings {
+                finding.comparison_status = Some(if !finding.scan_ids.contains(&latest) {
+                    "fixed".to_string()
+                } else if finding.scan_ids.len() == 1 {
+                    "new".to_string()
+                } else {
+                    "recurring".to_string()
+                });
+            }
+        }
+
         findings.sort_by(|a, b| {
             severity_rank(&b.severity)
                 .cmp(&severity_rank(&a.severity))
@@ -1307,7 +1348,7 @@ impl Database {
         let Some(row) = sqlx::query(
             r#"
             SELECT id, target_url, engagement_id, customer_name, engagement_name,
-                   authorized_by, status, scan_engine, active_checks, max_pages,
+                   authorized_by, scope_hosts, authorized, status, scan_engine, active_checks, max_pages,
                    progress_percent, progress_phase, pages_seen, estimated_total_pages,
                    progress_message, last_progress_at, error_message, pages, started_at,
                    finished_at, queued_at, created_at, updated_at
@@ -1442,6 +1483,11 @@ impl Database {
             customer_name: row.try_get("customer_name")?,
             engagement_name: row.try_get("engagement_name")?,
             authorized_by: row.try_get("authorized_by")?,
+            scope_hosts: {
+                let value: Value = row.try_get("scope_hosts")?;
+                serde_json::from_value(value).unwrap_or_default()
+            },
+            authorized: row.try_get("authorized")?,
             status: row.try_get("status")?,
             scan_engine: row.try_get("scan_engine")?,
             options: ScanOptions {

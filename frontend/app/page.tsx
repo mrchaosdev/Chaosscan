@@ -24,6 +24,7 @@ import { NavRail } from "@/components/NavRail";
 import { Pagination } from "@/components/Pagination";
 import { cvssLabel, cweFor, owaspFor } from "@/lib/taxonomy";
 import type {
+  EngagementSummary,
   RuleSet,
   ScanFinding,
   ScanHistoryResponse,
@@ -84,11 +85,25 @@ export default function Home() {
   const [loginSuccessText, setLoginSuccessText] = useState("");
   const [loginFailureText, setLoginFailureText] = useState("");
   const [loginExtraFieldsText, setLoginExtraFieldsText] = useState("");
-  const [customerName, setCustomerName] = useState("");
-  const [engagementName, setEngagementName] = useState("");
+  const [customerName, setCustomerName] = useState(() =>
+    typeof window === "undefined"
+      ? ""
+      : new URLSearchParams(window.location.search).get("customerName") ?? ""
+  );
+  const [engagementName, setEngagementName] = useState(() =>
+    typeof window === "undefined"
+      ? ""
+      : new URLSearchParams(window.location.search).get("engagementName") ?? ""
+  );
   const [authorizedBy, setAuthorizedBy] = useState("");
   const [scopeHostsText, setScopeHostsText] = useState("");
   const [scopeNotes, setScopeNotes] = useState("");
+  const [engagementId, setEngagementId] = useState(() =>
+    typeof window === "undefined"
+      ? ""
+      : new URLSearchParams(window.location.search).get("engagementId") ?? ""
+  );
+  const [existingEngagements, setExistingEngagements] = useState<EngagementSummary[]>([]);
   const [status, setStatus]             = useState<ScanState>("idle");
   const [canceling, setCanceling]       = useState(false);
   const [message, setMessage]         = useState("Ready");
@@ -154,6 +169,13 @@ export default function Home() {
         setHistoryEnabled(false);
         setHistory([]);
       });
+
+    fetch("/api/engagements")
+      .then((r) => (r.ok ? r.json() : { engagements: [] }))
+      .then((p: { engagements?: EngagementSummary[] }) => {
+        if (mounted) setExistingEngagements(Array.isArray(p.engagements) ? p.engagements : []);
+      })
+      .catch(() => { if (mounted) setExistingEngagements([]); });
 
     // Load scan report when navigating from history page (?scan=<id>)
     const scanId = new URLSearchParams(window.location.search).get("scan");
@@ -260,6 +282,7 @@ export default function Home() {
           activeChecks,
           engine: scanEngine,
           authorized,
+          engagementId: engagementId.trim() || undefined,
           customerName,
           engagementName,
           authorizedBy,
@@ -372,13 +395,13 @@ export default function Home() {
 
   function downloadHtmlReport() {
     if (!report.finishedAt) return;
-    const blob = new Blob([renderHtmlReport(report)], { type: "text/html" });
+    const blob = new Blob([renderHtmlReport(report, currentScan)], { type: "text/html" });
     downloadBlob(blob, `chaos-${Date.now()}.html`);
   }
 
   function downloadMarkdownReport() {
     if (!report.finishedAt) return;
-    const blob = new Blob([renderMarkdownReport(report)], { type: "text/markdown" });
+    const blob = new Blob([renderMarkdownReport(report, currentScan)], { type: "text/markdown" });
     downloadBlob(blob, `chaos-${Date.now()}.md`);
   }
 
@@ -386,7 +409,7 @@ export default function Home() {
     if (!report.finishedAt) return;
     const win = window.open("", "_blank");
     if (!win) return;
-    win.document.write(renderHtmlReport(report, { autoPrint: true }));
+    win.document.write(renderHtmlReport(report, currentScan, { autoPrint: true }));
     win.document.close();
   }
 
@@ -655,11 +678,35 @@ export default function Home() {
             )}
 
             <div className="engagementPanel">
+              <label className="wide">
+                <span>Existing job</span>
+                <select
+                  value={engagementId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setEngagementId(id);
+                    const picked = existingEngagements.find((eng) => eng.id === id);
+                    if (picked) {
+                      setCustomerName(picked.customerName);
+                      setEngagementName(picked.engagementName);
+                      setScopeHostsText(picked.scopeHosts.join(", "));
+                      if (picked.authorizedBy) setAuthorizedBy(picked.authorizedBy);
+                    }
+                  }}
+                >
+                  <option value="">New job</option>
+                  {existingEngagements.map((eng) => (
+                    <option key={eng.id} value={eng.id}>
+                      {eng.customerName} — {eng.engagementName} ({eng.scanCount} scan{eng.scanCount === 1 ? "" : "s"})
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label>
                 <span>Customer</span>
                 <input
                   value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
+                  onChange={(e) => { setCustomerName(e.target.value); setEngagementId(""); }}
                   placeholder="Acme Corp"
                 />
               </label>
@@ -667,7 +714,7 @@ export default function Home() {
                 <span>Engagement</span>
                 <input
                   value={engagementName}
-                  onChange={(e) => setEngagementName(e.target.value)}
+                  onChange={(e) => { setEngagementName(e.target.value); setEngagementId(""); }}
                   placeholder="External web assessment"
                 />
               </label>
@@ -1481,7 +1528,11 @@ const REPORT_SEV: Record<string, { fg: string; bg: string; label: string }> = {
   info:     { fg: "#1d4ed8", bg: "#e8effd", label: "Info" }
 };
 
-function renderHtmlReport(report: ScanReport, opts: { autoPrint?: boolean } = {}) {
+function renderHtmlReport(
+  report: ScanReport,
+  scan: StoredScanReport | null,
+  opts: { autoPrint?: boolean } = {}
+) {
   const order = ["critical", "high", "medium", "low", "info"] as const;
   const counts = order.reduce<Record<string, number>>((acc, s) => {
     acc[s] = report.findings.filter((f) => f.severity === s).length;
@@ -1543,6 +1594,46 @@ function renderHtmlReport(report: ScanReport, opts: { autoPrint?: boolean } = {}
         </div>
       </div>`;
     }).join("");
+
+  const scopeRows: [string, string][] = [
+    ["Customer", scan?.customerName ?? ""],
+    ["Engagement", scan?.engagementName ?? ""],
+    ["Authorized By", scan?.authorizedBy ?? ""],
+    ["Scope Hosts", (scan?.scopeHosts ?? []).join(", ")],
+    ["Authorization", scan ? (scan.authorized ? "Confirmed authorized scope" : "Not marked authorized") : ""],
+    ["Methodology", `${report.options.activeChecks ? "Active + passive" : "Passive-only"} automated scan, ${report.options.engine === "zap" ? "OWASP ZAP" : "Chaos/rulescan"} engine, up to ${report.options.maxPages} pages crawled.`]
+  ].filter(([, value]) => value.trim().length > 0) as [string, string][];
+
+  const scopeSection = scopeRows.length === 0 ? "" : `
+      <div class="section">
+        <div class="h">Scope &amp; Methodology</div>
+        <div class="stats" style="flex-direction:column;align-items:stretch;gap:10px">
+          ${scopeRows.map(([label, value]) => `
+            <div style="display:flex;gap:14px;font-size:12.5px;border-bottom:1px solid #eef2f6;padding-bottom:8px">
+              <div style="width:140px;flex-shrink:0;color:#64748b;font-weight:700;text-transform:uppercase;font-size:10px;letter-spacing:0.5px;padding-top:2px">${escapeHtml(label)}</div>
+              <div style="flex:1;word-break:break-word">${escapeHtml(value)}</div>
+            </div>`).join("")}
+        </div>
+      </div>`;
+
+  const evidenceEntries = sorted
+    .map((f, i) => ({ f, num: i + 1 }))
+    .filter(({ f }) => f.evidenceRequest || f.evidenceResponse);
+
+  const evidenceAppendix = evidenceEntries.length === 0 ? "" : `
+      <div class="section">
+        <div class="h">Evidence Appendix</div>
+        ${evidenceEntries.map(({ f, num }) => `
+          <div class="card">
+            <div class="cardHead" style="background:#334155">
+              <span>${String(num).padStart(2, "0")} · ${escapeHtml(f.title)}</span>
+            </div>
+            <div class="cardBody">
+              ${f.evidenceRequest ? `<div class="fld"><div class="lbl">Request</div><pre class="ev">${escapeHtml(f.evidenceRequest)}</pre></div>` : ""}
+              ${f.evidenceResponse ? `<div class="fld"><div class="lbl">Response</div><pre class="ev">${escapeHtml(f.evidenceResponse)}</pre></div>` : ""}
+            </div>
+          </div>`).join("")}
+      </div>`;
 
   const pageRows = report.pages.map((p) => `
       <tr>
@@ -1636,12 +1727,12 @@ function renderHtmlReport(report: ScanReport, opts: { autoPrint?: boolean } = {}
           <div><div class="k">Completed</div><div class="v" style="font-size:12px">${fmtDate(report.finishedAt)}</div></div>
         </div>
       </div>
-
+      ${scopeSection}
       <div class="section">
         <div class="h">Findings Detail</div>
         ${findingCards}
       </div>
-
+      ${evidenceAppendix}
       ${report.pages.length ? `
       <div class="section">
         <div class="h">Pages Crawled (${report.pages.length})</div>
@@ -1661,7 +1752,7 @@ function renderHtmlReport(report: ScanReport, opts: { autoPrint?: boolean } = {}
 </html>`;
 }
 
-function renderMarkdownReport(report: ScanReport) {
+function renderMarkdownReport(report: ScanReport, scan: StoredScanReport | null = null) {
   const lines = [
     "# Chaos Security Assessment Report",
     "",
@@ -1674,6 +1765,15 @@ function renderMarkdownReport(report: ScanReport) {
     `**Finished:** ${report.finishedAt || "n/a"}`,
     `**URLs:** ${report.pages.length}`,
     `**Findings:** ${report.findings.length}`,
+    "",
+    "## Scope & Methodology",
+    "",
+    ...(scan?.customerName ? [`- **Customer:** ${scan.customerName}`] : []),
+    ...(scan?.engagementName ? [`- **Engagement:** ${scan.engagementName}`] : []),
+    ...(scan?.authorizedBy ? [`- **Authorized By:** ${scan.authorizedBy}`] : []),
+    ...(scan?.scopeHosts?.length ? [`- **Scope Hosts:** ${scan.scopeHosts.join(", ")}`] : []),
+    `- **Authorization:** ${scan ? (scan.authorized ? "Confirmed authorized scope" : "Not marked authorized") : "n/a"}`,
+    `- **Methodology:** ${report.options.activeChecks ? "Active + passive" : "Passive-only"} automated scan, ${report.options.engine === "zap" ? "OWASP ZAP" : "Chaos/rulescan"} engine, up to ${report.options.maxPages} pages crawled.`,
     "",
     "## Findings",
     ""
@@ -1703,6 +1803,31 @@ function renderMarkdownReport(report: ScanReport) {
     }
     lines.push("");
   });
+
+  const evidenceEntries = report.findings
+    .map((f, i) => ({ f, num: i + 1 }))
+    .filter(({ f }) => f.evidenceRequest || f.evidenceResponse);
+  if (evidenceEntries.length > 0) {
+    lines.push("## Evidence Appendix");
+    lines.push("");
+    evidenceEntries.forEach(({ f, num }) => {
+      lines.push(`### ${num}. ${f.title}`);
+      lines.push("");
+      if (f.evidenceRequest) {
+        lines.push("**Request:**");
+        lines.push("```");
+        lines.push(f.evidenceRequest);
+        lines.push("```");
+      }
+      if (f.evidenceResponse) {
+        lines.push("**Response:**");
+        lines.push("```");
+        lines.push(f.evidenceResponse);
+        lines.push("```");
+      }
+      lines.push("");
+    });
+  }
 
   return lines.join("\n");
 }

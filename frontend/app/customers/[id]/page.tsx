@@ -84,6 +84,8 @@ export default function JobDetailPage() {
   }, [findings]);
 
   const highestRisk = (["critical", "high", "medium", "low", "info"] as const).find((s) => counts[s] > 0) ?? null;
+  const newSinceLastScan = findings.filter((f) => f.comparisonStatus === "new").length;
+  const fixedSinceLastScan = findings.filter((f) => f.comparisonStatus === "fixed").length;
   const lastScan = scans[0] ?? null;
   const target = lastScan?.targetUrl ?? detail?.engagement.scopeHosts?.[0] ?? "";
   const host = hostnameOf(target);
@@ -132,7 +134,18 @@ export default function JobDetailPage() {
                 </div>
                 <div className="jobHeroActions">
                   <span className="scopeBadge"><CheckCircle2 size={13} aria-hidden="true" /> In scope</span>
-                  <button className="runButton" type="button" onClick={() => router.push(`/?target=${encodeURIComponent(target)}`)}>
+                  <button
+                    className="runButton"
+                    type="button"
+                    onClick={() => {
+                      const params = new URLSearchParams({ target, engagementId });
+                      if (detail) {
+                        params.set("customerName", detail.engagement.customerName);
+                        params.set("engagementName", detail.engagement.engagementName);
+                      }
+                      router.push(`/?${params.toString()}`);
+                    }}
+                  >
                     <Play size={15} aria-hidden="true" /> Run new scan
                   </button>
                 </div>
@@ -173,7 +186,18 @@ export default function JobDetailPage() {
                   <div className="surfaceHeader compact">
                     <div>
                       <h2>Unique findings</h2>
-                      <span>Deduplicated across all {scans.length} scan(s) of this job</span>
+                      <span>
+                        Deduplicated across all {scans.length} scan(s) of this job
+                        {(newSinceLastScan > 0 || fixedSinceLastScan > 0) && (
+                          <>
+                            {" — "}
+                            {newSinceLastScan > 0 && `${newSinceLastScan} new`}
+                            {newSinceLastScan > 0 && fixedSinceLastScan > 0 && ", "}
+                            {fixedSinceLastScan > 0 && `${fixedSinceLastScan} fixed`}
+                            {" since the previous scan"}
+                          </>
+                        )}
+                      </span>
                     </div>
                   </div>
 
@@ -194,7 +218,11 @@ export default function JobDetailPage() {
                         <code>{finding.url}</code>
                       </div>
                       <span className={`cvssCell sev-${String(finding.severity).toLowerCase()}`}>{cvssLabel(finding.severity)}</span>
-                      <span className="seenCell">{finding.occurrenceCount}x<small> / {scans.length}</small></span>
+                      <span className="seenCell">
+                        {finding.occurrenceCount}x<small> / {scans.length}</small>
+                        {finding.comparisonStatus === "new" && <span className="comparisonBadge new">New</span>}
+                        {finding.comparisonStatus === "fixed" && <span className="comparisonBadge fixed">Fixed</span>}
+                      </span>
                       <span className="statusCell">{prettyStatus(finding.workflowStatus)}</span>
                     </button>
                   ))}

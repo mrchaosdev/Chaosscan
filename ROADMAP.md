@@ -163,7 +163,7 @@ Exit criteria:
 
 ### Expand Soon
 
-- Sensitive data detection in API responses.
+- ~~Sensitive data detection in API responses.~~ — done 2026-07-07: `RS-PASSIVE-SENSITIVE-DATA` (`check_sensitive_data_exposure` in `scanner/passive.rs`) flags AWS access key IDs, PEM private key blocks, credentialed DB connection strings (high confidence), and generic API-key/secret-looking assignments (medium confidence, since that pattern can match legitimately-public keys). 6 unit tests cover true/false positives; not yet exercised against a real live target with a real matching pattern (only unit-tested).
 - Stronger CSP analysis.
 - WebSocket origin/message checks.
 - More GraphQL authorization probes.

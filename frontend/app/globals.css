@@ -2962,6 +2962,31 @@ code {
 .seenCell small { color: var(--muted); }
 .statusCell { font-size: 12.5px; color: var(--muted); text-transform: capitalize; }
 
+.comparisonBadge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-left: 6px;
+}
+.comparisonBadge.new {
+  color: var(--high);
+  background: var(--high-bg);
+  border: 1px solid color-mix(in srgb, var(--high) 30%, transparent);
+}
+.comparisonBadge.fixed {
+  color: var(--low);
+  background: var(--low-bg);
+  border: 1px solid color-mix(in srgb, var(--low) 30%, transparent);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--low) 50%, transparent);
+}
+
 .sev-critical { color: var(--critical); }
 .sev-high { color: var(--high); }
 .sev-medium { color: var(--medium); }
