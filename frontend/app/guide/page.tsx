@@ -178,17 +178,16 @@ export default function GuidePage() {
             <h2><KeyRound size={18} /> Authenticated Scanning</h2>
             <p>
               Many vulnerabilities (IDOR, privilege escalation, broken object-level auth) are only visible
-              when the scanner is logged in. Use the <strong>Auth</strong> panel to pass session credentials.
+              when the scanner is logged in. There are two ways to authenticate: raw headers, or a full
+              login flow that Chaos performs itself before crawling.
             </p>
 
-            <h3>How to use</h3>
+            <h3>Option 1: Custom headers</h3>
             <ol className="guideList">
               <li>Click the <strong>Auth</strong> button in the scan bar (key icon).</li>
               <li>Paste your headers, one per line, in <code>Key: Value</code> format.</li>
               <li>Run the scan - every request (crawl + active probes) will carry those headers.</li>
             </ol>
-
-            <h3>Common header formats</h3>
             <Code>{`# Session cookie (most apps)
 Cookie: session=abc123; csrftoken=xyz
 
@@ -196,20 +195,35 @@ Cookie: session=abc123; csrftoken=xyz
 Authorization: Bearer eyJhbGciOiJIUzI1NiJ9...
 
 # API key
-X-Api-Key: sk-live-xxxxxxxxxxxxxxxx
+X-Api-Key: sk-live-xxxxxxxxxxxxxxxx`}</Code>
 
-# Both at once
-Cookie: sessionid=abc123
-Authorization: Bearer eyJhbGci...`}</Code>
+            <h3>Option 2: Login Flow</h3>
+            <p>
+              If the target uses a normal username/password form, enable <strong>Login Flow</strong> in the
+              Auth panel instead of copying cookies by hand: give it the login URL, the field names, and a
+              username/password, and Chaos signs in itself (handling hidden CSRF fields) before crawling.
+              Credentials are encrypted at rest and never returned by the API.
+            </p>
+
+            <h3>Second Account (privilege-escalation testing)</h3>
+            <p>
+              With Login Flow enabled, turn on <strong>Second Account</strong> and give it a second,
+              unrelated user&apos;s credentials (same login form). Chaos signs in as both accounts and
+              re-requests whatever the first account can reach using the second account&apos;s session -
+              if it succeeds, that&apos;s a confirmed cross-account access-control violation
+              (<code>RS-ACTIVE-CROSS-ACCOUNT-IDOR</code>), not a guess. This replaces manually re-running
+              the scan as a second user to check for horizontal privilege escalation.
+            </p>
 
             <Tip>
-              Auth headers are never stored in scan results or returned by the API - they are scrubbed
-              before being written to the database.
+              Auth headers and login credentials are never stored in scan results or returned by the API -
+              headers are scrubbed and login credentials are encrypted before being written to the database.
             </Tip>
 
             <h3>What gets unlocked with auth</h3>
             <ul className="guideList">
               <li><strong>IDOR probe</strong> - tests numeric IDs in paths/params that only exist behind login</li>
+              <li><strong>Cross-account IDOR</strong> - with a Second Account configured, confirms real cross-account access instead of guessing adjacent IDs</li>
               <li><strong>JWT role tamper</strong> - finds and tampers with JWTs the server sets after auth</li>
               <li><strong>Mass assignment</strong> - tests POST/PUT endpoints that require a valid session</li>
               <li><strong>Default creds</strong> - skips re-login, tests admin panels already behind SSO</li>
@@ -398,13 +412,20 @@ schema = strawberry.Schema(
           <section id="privesc" className="guideSection">
             <h2><ShieldAlert size={18} /> Privilege Escalation Testing</h2>
             <p>
-              Three active rules specifically target privilege escalation bugs.
-              These require an authenticated session for maximum coverage.
+              Six active rules target privilege escalation bugs, covering both vertical
+              (regular user reaching admin-only functionality) and horizontal (one account reaching
+              another account&apos;s data) escalation. These require an authenticated session for
+              maximum coverage.
             </p>
 
             <div className="guideTable">
               <div className="guideTableHead">
                 <span>Rule</span><span>Technique</span><span>What it finds</span>
+              </div>
+              <div className="guideTableRow">
+                <code>RS-ACTIVE-CROSS-ACCOUNT-IDOR</code>
+                <span>Two real accounts</span>
+                <span>Confirmed - a second, independently authenticated account can reach the first account&apos;s resources</span>
               </div>
               <div className="guideTableRow">
                 <code>RS-ACTIVE-PATH-AUTH-BYPASS</code>
@@ -429,21 +450,27 @@ schema = strawberry.Schema(
               <div className="guideTableRow">
                 <code>RS-ACTIVE-IDOR</code>
                 <span>ID enumeration</span>
-                <span>Increments/decrements numeric IDs in paths and query params</span>
+                <span>Increments/decrements numeric IDs in paths and query params - heuristic, lower confidence without a Second Account to confirm against</span>
               </div>
             </div>
 
             <h3>Testing checklist</h3>
             <ol className="guideList">
-              <li>Run as a <strong>regular user</strong> (not admin) with auth headers set</li>
+              <li>Run as a <strong>regular user</strong> (not admin), via Login Flow or auth headers</li>
               <li>Enable <strong>Active</strong> or <strong>ZAP</strong> profile to run active probes</li>
+              <li>
+                For horizontal escalation / IDOR, enable <strong>Second Account</strong> in Login Flow with
+                a second user&apos;s credentials instead of re-running the scan manually - one scan then
+                confirms cross-account access directly
+              </li>
               <li>After scan, manually verify any <Tag color="high">High</Tag> or <Tag color="critical">Critical</Tag> priv-esc findings</li>
-              <li>Re-run as a second user to test horizontal escalation (IDOR)</li>
             </ol>
 
             <Warn>
-              Mass assignment and path bypass findings should always be manually verified -
+              Mass assignment, path bypass, and the plain IDOR heuristic should always be manually verified -
               they have medium confidence because some apps intentionally allow these patterns.
+              <code>RS-ACTIVE-CROSS-ACCOUNT-IDOR</code> is high confidence since it&apos;s a directly confirmed
+              cross-account hit, not a guess.
             </Warn>
           </section>
 
