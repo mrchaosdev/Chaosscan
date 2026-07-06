@@ -194,9 +194,9 @@ Done:
 
 Next:
 
-- add GitHub Actions CI
+- ~~add GitHub Actions CI~~ — done (`.github/workflows/ci.yml`); now runs `cargo clippy --all-targets -D warnings` and `cargo test` for backend/worker in addition to check/lint/build
 - add Docker smoke test script
-- add `cargo test` suites as tests appear
+- ~~add `cargo test` suites as tests appear~~ — 15 unit tests exist now (crypto, scope, evidence); still thin relative to rule count
 - remove generated artifacts from git status before first clean release branch
 
 Definition of done:
@@ -451,11 +451,11 @@ Before calling Chaos "client-ready":
 
 1. Reconcile SQL migrations with runtime schema changes.
 2. ~~Extract `ScopePolicy` and route all outbound URLs through it.~~ — done
-3. Add unit tests for target safety, scope matching, redaction, and login config validation.
+3. ~~Add unit tests for target safety, scope matching, redaction~~ — done (scope.rs, evidence.rs); login config validation still open.
 4. ~~Move evidence formatting/redaction into `scanner/evidence.rs`.~~ — done
 5. ~~Add credential encryption design and migration draft.~~ — done (AES-256-GCM at rest; `credential_profiles` table/rotation/retention still open)
 6. Add Jobs/Targets naming cleanup in UI.
-7. Add GitHub Actions CI.
+7. ~~Add GitHub Actions CI.~~ — done, see Phase 0.
 8. Smoke-test the credential encryption path against a live `docker compose up postgres` — reviewed against unit tests and manual code read only in this pass, not yet run against a live database (no local Docker daemon available).
 
 ## Verification Commands
