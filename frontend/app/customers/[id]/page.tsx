@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, ArrowLeft, CheckCircle2, Clock3, Globe2, Play } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { NavRail } from "@/components/NavRail";
 import { OWASP_LABELS, cvssLabel, cweFor, owaspFor } from "@/lib/taxonomy";
@@ -31,26 +31,37 @@ export default function JobDetailPage() {
   const [openRun, setOpenRun] = useState<string | null>(null);
   const [logs, setLogs]       = useState<Record<string, LogState>>({});
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const res = await fetch(`/api/engagements/${engagementId}`, { cache: "no-store" });
-      if (res.status === 401) return redirectToLogin();
-      const payload = (await res.json()) as EngagementDetail & { error?: string };
-      if (!res.ok) throw new Error(payload.error ?? "Could not load job");
-      setDetail(payload);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load job");
-      setDetail(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [engagementId]);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+
+    fetch(`/api/engagements/${engagementId}`, { cache: "no-store" })
+      .then(async (res) => {
+        if (res.status === 401) {
+          redirectToLogin();
+          return null;
+        }
+        const payload = (await res.json()) as EngagementDetail & { error?: string };
+        if (!res.ok) throw new Error(payload.error ?? "Could not load job");
+        return payload;
+      })
+      .then((payload) => {
+        if (cancelled || !payload) return;
+        setDetail(payload);
+        setError("");
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : "Could not load job");
+        setDetail(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [engagementId]);
 
   const findings = useMemo(
     () =>
