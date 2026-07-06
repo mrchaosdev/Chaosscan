@@ -93,26 +93,16 @@ Frontend proxy routes mirror these paths and enforce frontend session auth befor
 
 ## Current Database Shape
 
-Baseline migration includes:
+`migrations/001_init.sql` + `002_credential_encryption.sql`, run via `sqlx::migrate!()` (tracked in `_sqlx_migrations`), are now the actual source of truth — this used to be a ~230-line ad-hoc Rust function that has been deleted; see Phase 2. Tables:
 
-- `organizations`
-- `projects`
-- `targets`
 - `engagements`
-- `scan_runs`
+- `scan_runs` (includes `custom_headers`/`login_config`/`custom_headers_enc`/`login_config_enc`)
 - `scan_pages`
-- `scan_findings`
+- `scan_findings` (includes `evidence_request`/`evidence_response`)
 - `audit_events`
-
-Runtime migration code also ensures:
-
 - `scan_progress_events`
-- `scan_runs.custom_headers`
-- `scan_runs.login_config`
-- `scan_findings.evidence_request`
-- `scan_findings.evidence_response`
 
-Important note: `001_init.sql` and runtime `Database::migrate()` should be reconciled into explicit follow-up SQL migrations so a fresh production deploy is transparent and auditable.
+`organizations`/`projects`/`targets`/`scan_runs.target_id` no longer exist anywhere — they were in the old `001_init.sql` but no query in the codebase ever read or wrote them, so they were dropped rather than carried forward as dead schema. If Milestone 3 (target CRUD) gets built, add a real migration for them then, wired to actual queries.
 
 ## Known Caveats
 
@@ -226,17 +216,18 @@ Definition of done:
 - Same target does not explode into duplicate URL variants.
 - Active probes respect scan budgets.
 
-### Phase 2: Database Migration Cleanup - High Priority
+### Phase 2: Database Migration Cleanup - High Priority — Done (reconciliation part)
 
 Goal: make schema evolution explicit.
 
-Tasks:
+**Done, 2026-07-06, taking a different shape than originally planned**: rather than backfilling separate `002_progress_events_and_evidence.sql`/`003_login_config_and_auth_context.sql` files to replay history that was never actually tracked by anything, `001_init.sql` was rewritten to match the exact schema the ad-hoc Rust `Database::migrate()` had been producing (folding every `scan_progress_events`/`login_config`/`evidence_request`/etc. addition directly into the `CREATE TABLE` statements), the dead `organizations`/`projects`/`targets` tables and `scan_runs.target_id` column were dropped from the migration file (no query anywhere ever used them — they were aspirational schema from before Milestone 3 existed, not real history), and `002_credential_encryption.sql` (added earlier this session) is the first migration written against the new system. `backend/src/db.rs::migrate()` now calls `sqlx::migrate!()` (added `migrate`+`macros` features to sqlx in `Cargo.toml`) instead of ~230 lines of ad-hoc `CREATE TABLE`/`ALTER TABLE IF NOT EXISTS` code, which was deleted. Both Dockerfiles needed a `COPY backend/migrations` added (the macro embeds the `.sql` files at compile time, so the builder stage needs them in the build context — this broke the Docker build the first time and was caught by actually building it, not just `cargo check`).
 
-- create `002_progress_events_and_evidence.sql` for `scan_progress_events`, `evidence_request`, `evidence_response`
-- create `003_login_config_and_auth_context.sql` for `login_config`
-- create `004_finding_lifecycle.sql` for stronger lifecycle/fingerprint fields
-- reconcile runtime `ALTER TABLE` statements with SQL migration files
-- add migration notes for backfill behavior
+Verified live (not just unit-tested): brought up a real `docker compose` stack against an **already-existing** database (46 real scan_runs rows from prior local use, created under the old ad-hoc migration code) — `sqlx::migrate!()` applied cleanly as a no-op against the existing schema, all 46 rows survived, a new scan still completed successfully. Then wiped the volume and brought up a **fresh** database — migrations created exactly the 7 real tables (no dead ones), a scan completed successfully there too.
+
+Remaining tasks:
+
+- add a `004_finding_lifecycle.sql` for stronger lifecycle/fingerprint fields (see target below) — not started
+- add migration notes for backfill behavior — not started, low priority now that reconciliation is done
 
 Finding lifecycle target:
 
@@ -253,8 +244,8 @@ confidence_history
 
 Definition of done:
 
-- A fresh database can be created from migration files alone.
-- Runtime migration remains backward-compatible but does not hide new schema changes.
+- ~~A fresh database can be created from migration files alone.~~ — done, verified live
+- ~~Runtime migration remains backward-compatible but does not hide new schema changes.~~ — done, verified live against a database with real pre-existing data
 
 ### Phase 3: Evidence Store V2 - High Priority
 
@@ -449,7 +440,7 @@ Before calling Chaos "client-ready":
 
 ## Suggested Next Sprint
 
-1. Reconcile SQL migrations with runtime schema changes.
+1. ~~Reconcile SQL migrations with runtime schema changes.~~ — done, see Phase 2.
 2. ~~Extract `ScopePolicy` and route all outbound URLs through it.~~ — done
 3. ~~Add unit tests for target safety, scope matching, redaction~~ — done (scope.rs, evidence.rs); login config validation still open.
 4. ~~Move evidence formatting/redaction into `scanner/evidence.rs`.~~ — done

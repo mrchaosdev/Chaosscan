@@ -4,6 +4,7 @@ WORKDIR /workspace
 COPY backend/Cargo.toml ./backend/Cargo.toml
 COPY backend/Cargo.lock ./backend/Cargo.lock
 COPY backend/src ./backend/src
+COPY backend/migrations ./backend/migrations
 COPY rules ./rules
 
 WORKDIR /workspace/backend
