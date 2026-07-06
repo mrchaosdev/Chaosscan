@@ -119,10 +119,18 @@ pub struct ScanFinding {
     pub evidence: String,
     pub remediation: String,
     pub references: Vec<String>,
-    /// Raw probe request (method, URL, redacted headers, truncated body), when captured.
+    /// Raw probe request (method, URL, truncated body), when captured. Does
+    /// not include request headers, so custom auth headers/cookies attached
+    /// to the scan (see `ScanOptions::custom_headers`/`login`) never appear
+    /// here even unredacted.
     #[serde(default)]
     pub evidence_request: Option<String>,
-    /// Raw probe response (status, key headers, truncated body), when captured.
+    /// Raw probe response (status, a fixed allowlist of response headers,
+    /// truncated body), when captured. The header allowlist in
+    /// `scanner/evidence.rs::evidence_header_summary` is intentionally an
+    /// allowlist, not a blocklist: any header added there must be reviewed
+    /// for secret-leak risk first (see `set-cookie`'s redaction there for
+    /// the pattern to follow).
     #[serde(default)]
     pub evidence_response: Option<String>,
 }
