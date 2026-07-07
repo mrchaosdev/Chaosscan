@@ -26,6 +26,10 @@ The goal is not to clone Acunetix one-to-one. The goal is a practical analyst wo
 - Finding workflow fields: status, assignee, remediation notes, fixed/retest metadata.
 - Request/response evidence capture for many active probes, with cookie/set-cookie redaction in evidence helpers.
 - Findings page with CVSS/CWE/OWASP badges, OWASP coverage line, raw evidence inspector, filters, pagination, and report export.
+- Frontend risk intelligence layer: risk score, top priorities, evidence readiness, affected URL counts, next actions, validation labels, and report export polish. See `frontend/RISK_INTELLIGENCE.md`.
+- Customer-facing assessment standards: predefined testing standards, scan preflight gates, standard checklist decisions, and report-ready process evidence. See `frontend/ASSESSMENT_STANDARDS.md`.
+- ISO 27001 Evidence Pack standard: creates technical vulnerability and application security evidence mapped to relevant ISO/IEC 27001:2022 Annex A control areas.
+- External tool evidence catalog and report import: maps tools such as Nmap, Nikto, Nessus, Burp Suite, OpenVAS, Recon-ng, Wireshark, and restricted manual tools into standards/report evidence; stored-scan imports persist into PostgreSQL findings plus source metadata. See `frontend/EXTERNAL_TOOL_EVIDENCE.md`.
 - Authenticated scans in the Chaos/rulescan engine via:
   - custom headers (`Cookie`, `Authorization`, API keys)
   - login flow automation with same-origin login URL, hidden field capture, cookies, success/failure checks

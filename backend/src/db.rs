@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -94,6 +94,7 @@ pub struct StoredScanReport {
     pub options: ScanOptions,
     pub pages: Vec<ScannedPage>,
     pub findings: Vec<StoredScanFinding>,
+    pub external_evidence_sources: Vec<ExternalEvidenceSource>,
     pub progress_percent: i32,
     pub progress_phase: String,
     pub pages_seen: i32,
@@ -107,6 +108,36 @@ pub struct StoredScanReport {
     pub queued_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalEvidenceSource {
+    pub id: String,
+    pub tool_id: String,
+    pub tool_name: String,
+    pub file_name: Option<String>,
+    pub submitted_finding_count: i32,
+    pub inserted_finding_count: i32,
+    pub warning_count: i32,
+    pub warnings: Vec<String>,
+    pub created_by: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExternalEvidenceSourceDraft<'a> {
+    pub tool_id: Option<&'a str>,
+    pub tool_name: Option<&'a str>,
+    pub file_name: Option<&'a str>,
+    pub warnings: &'a [String],
+    pub created_by: Option<&'a str>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExternalEvidenceImportOutcome {
+    pub source_id: String,
+    pub inserted_findings: usize,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -995,6 +1026,191 @@ impl Database {
         Ok(())
     }
 
+    pub async fn append_scan_findings(
+        &self,
+        scan_id: Uuid,
+        findings: &[ScanFinding],
+        source: ExternalEvidenceSourceDraft<'_>,
+    ) -> Result<ExternalEvidenceImportOutcome> {
+        let findings = sanitize_findings(findings);
+        let source_id = Uuid::new_v4();
+        if findings.is_empty() {
+            return Ok(ExternalEvidenceImportOutcome {
+                source_id: source_id.to_string(),
+                inserted_findings: 0,
+            });
+        }
+        let warnings = sanitize_string_slice(source.warnings);
+        let tool_id = source
+            .tool_id
+            .map(sanitize_text)
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "external".to_string());
+        let tool_name = source
+            .tool_name
+            .map(sanitize_text)
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "External Evidence".to_string());
+        let file_name = source
+            .file_name
+            .map(sanitize_text)
+            .filter(|value| !value.trim().is_empty());
+        let created_by = sanitize_optional_str(source.created_by);
+
+        let mut tx = self.pool.begin().await?;
+        let exists = sqlx::query("SELECT id FROM scan_runs WHERE id = $1")
+            .bind(scan_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if exists.is_none() {
+            tx.rollback().await?;
+            return Ok(ExternalEvidenceImportOutcome {
+                source_id: source_id.to_string(),
+                inserted_findings: 0,
+            });
+        }
+
+        let existing_rows = sqlx::query(
+            r#"
+            SELECT finding_id, url, parameter, location
+            FROM scan_findings
+            WHERE scan_id = $1;
+            "#,
+        )
+        .bind(scan_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut seen = existing_rows
+            .into_iter()
+            .map(|row| {
+                let finding_id: String = row.try_get("finding_id")?;
+                let url: String = row.try_get("url")?;
+                let parameter: Option<String> = row.try_get("parameter")?;
+                let location: String = row.try_get("location")?;
+                Ok(aggregated_finding_key(
+                    &finding_id,
+                    &url,
+                    parameter.as_deref(),
+                    &location,
+                ))
+            })
+            .collect::<std::result::Result<HashSet<_>, sqlx::Error>>()?;
+
+        let mut inserted = 0usize;
+        let mut inserted_finding_ids = Vec::new();
+        for finding in &findings {
+            let key = aggregated_finding_key(
+                &finding.id,
+                &finding.url,
+                finding.parameter.as_deref(),
+                &finding.location,
+            );
+            if !seen.insert(key) {
+                continue;
+            }
+            let finding_row_id = Uuid::new_v4();
+
+            sqlx::query(
+                r#"
+                INSERT INTO scan_findings (
+                    id, scan_id, finding_id, title, severity, confidence, url,
+                    parameter, location, evidence, remediation, reference_urls,
+                    evidence_request, evidence_response
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14);
+                "#,
+            )
+            .bind(finding_row_id)
+            .bind(scan_id)
+            .bind(&finding.id)
+            .bind(&finding.title)
+            .bind(&finding.severity)
+            .bind(&finding.confidence)
+            .bind(&finding.url)
+            .bind(&finding.parameter)
+            .bind(&finding.location)
+            .bind(&finding.evidence)
+            .bind(&finding.remediation)
+            .bind(serde_json::to_value(&finding.references)?)
+            .bind(&finding.evidence_request)
+            .bind(&finding.evidence_response)
+            .execute(&mut *tx)
+            .await?;
+            inserted += 1;
+            inserted_finding_ids.push(finding_row_id);
+        }
+
+        sqlx::query(
+            r#"
+            INSERT INTO scan_external_evidence_sources (
+                id, scan_id, tool_id, tool_name, file_name, submitted_finding_count,
+                inserted_finding_count, warning_count, warnings, created_by, created_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now());
+            "#,
+        )
+        .bind(source_id)
+        .bind(scan_id)
+        .bind(&tool_id)
+        .bind(&tool_name)
+        .bind(&file_name)
+        .bind(findings.len() as i32)
+        .bind(inserted as i32)
+        .bind(warnings.len() as i32)
+        .bind(serde_json::to_value(&warnings)?)
+        .bind(&created_by)
+        .execute(&mut *tx)
+        .await?;
+
+        for finding_row_id in inserted_finding_ids {
+            sqlx::query(
+                r#"
+                INSERT INTO scan_external_evidence_findings (source_id, finding_id)
+                VALUES ($1, $2)
+                ON CONFLICT DO NOTHING;
+                "#,
+            )
+            .bind(source_id)
+            .bind(finding_row_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        sqlx::query(
+            r#"
+            UPDATE scan_runs
+            SET finding_count = (SELECT COUNT(*)::int FROM scan_findings WHERE scan_id = $1),
+                critical_count = (
+                    SELECT COUNT(*)::int FROM scan_findings
+                    WHERE scan_id = $1 AND lower(severity) = 'critical'
+                ),
+                high_count = (
+                    SELECT COUNT(*)::int FROM scan_findings
+                    WHERE scan_id = $1 AND lower(severity) = 'high'
+                ),
+                medium_count = (
+                    SELECT COUNT(*)::int FROM scan_findings
+                    WHERE scan_id = $1 AND lower(severity) = 'medium'
+                ),
+                low_count = (
+                    SELECT COUNT(*)::int FROM scan_findings
+                    WHERE scan_id = $1 AND lower(severity) = 'low'
+                ),
+                updated_at = now()
+            WHERE id = $1;
+            "#,
+        )
+        .bind(scan_id)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(ExternalEvidenceImportOutcome {
+            source_id: source_id.to_string(),
+            inserted_findings: inserted,
+        })
+    }
+
     pub async fn pending_jobs(&self, limit: i64) -> Result<Vec<Uuid>> {
         let rows = sqlx::query(
             r#"
@@ -1487,6 +1703,38 @@ impl Database {
             })
             .collect::<Result<Vec<_>, sqlx::Error>>()?;
 
+        let source_rows = sqlx::query(
+            r#"
+            SELECT id, tool_id, tool_name, file_name, submitted_finding_count,
+                   inserted_finding_count, warning_count, warnings, created_by, created_at
+            FROM scan_external_evidence_sources
+            WHERE scan_id = $1
+            ORDER BY created_at DESC;
+            "#,
+        )
+        .bind(scan_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        let external_evidence_sources = source_rows
+            .into_iter()
+            .map(|row| {
+                let warnings_value: Value = row.try_get("warnings")?;
+                Ok(ExternalEvidenceSource {
+                    id: row.try_get::<Uuid, _>("id")?.to_string(),
+                    tool_id: row.try_get("tool_id")?,
+                    tool_name: row.try_get("tool_name")?,
+                    file_name: row.try_get("file_name")?,
+                    submitted_finding_count: row.try_get("submitted_finding_count")?,
+                    inserted_finding_count: row.try_get("inserted_finding_count")?,
+                    warning_count: row.try_get("warning_count")?,
+                    warnings: serde_json::from_value(warnings_value).unwrap_or_default(),
+                    created_by: row.try_get("created_by")?,
+                    created_at: format_timestamp(row.try_get("created_at")?),
+                })
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
+
         let progress_rows = sqlx::query(
             r#"
             SELECT id, phase, percent, pages_seen, estimated_total_pages, message, created_at
@@ -1542,6 +1790,7 @@ impl Database {
             },
             pages,
             findings,
+            external_evidence_sources,
             progress_percent: row.try_get("progress_percent")?,
             progress_phase: row.try_get("progress_phase")?,
             pages_seen: row.try_get("pages_seen")?,

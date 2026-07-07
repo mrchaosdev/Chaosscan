@@ -5,6 +5,7 @@ import { Pagination } from "@/components/Pagination";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { NavRail } from "@/components/NavRail";
+import { riskFromCounts, riskToneClass } from "@/lib/risk";
 import type { ScanHistoryResponse, ScanRunSummary } from "@/lib/types";
 
 const PAGE_SIZE = 20;
@@ -83,6 +84,7 @@ export default function HistoryPage() {
               <div className="historyHead">
                 <span>Target</span>
                 <span>Status</span>
+                <span>Risk</span>
                 <span>Duration</span>
                 <span>Findings</span>
                 <span>Date</span>
@@ -98,6 +100,7 @@ export default function HistoryPage() {
                 >
                   <code>{scan.targetUrl}</code>
                   <span className={`scanStatusBadge ${scan.status}`}>{scan.status}</span>
+                  <HistoryRisk scan={scan} />
                   <span className="mutedText">{durationBetween(scan.startedAt, scan.finishedAt)}</span>
                   <div className="historyCounts">
                     <span className="highCount">{scan.criticalCount + scan.highCount}</span>
@@ -125,6 +128,17 @@ export default function HistoryPage() {
       </section>
     </main>
   );
+}
+
+function HistoryRisk({ scan }: { scan: ScanRunSummary }) {
+  const risk = riskFromCounts({
+    criticalCount: scan.criticalCount,
+    highCount: scan.highCount,
+    mediumCount: scan.mediumCount,
+    lowCount: scan.lowCount,
+    findingCount: scan.findingCount
+  });
+  return <span className={`riskBadge ${riskToneClass(risk.level)}`}>{risk.label}</span>;
 }
 
 function durationBetween(start: string | null, end: string | null) {

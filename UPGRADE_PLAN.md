@@ -1,6 +1,6 @@
 # Chaos Upgrade Plan
 
-> Last updated: 2026-07-06
+> Last updated: 2026-07-07
 
 This document is the upgrade blueprint for turning Chaos from a local-first web scanner into a serious authorized web security assessment product. Keep this file current whenever a workflow, schema, engine, or deployment assumption changes.
 
@@ -53,6 +53,10 @@ Coverage includes headers, cookies, CORS, cache, mixed content, source maps, sec
 - Frontend admin login and internal backend token proxy.
 - Findings page has CVSS/CWE/OWASP badges, OWASP coverage line, raw evidence inspector, filters, pagination, and export.
 - Markdown/HTML report paths exist.
+- Frontend-only risk intelligence exists: risk score, risk snapshot, top priorities, validation labels, and report priority actions. See `frontend/RISK_INTELLIGENCE.md`. This is not yet persisted in PostgreSQL or returned by the backend API.
+- Frontend-only assessment standards exist: predefined testing standards, scan preflight gates, dashboard pass/review/fail checklist, and report checklist output. See `frontend/ASSESSMENT_STANDARDS.md`. Persist `assessment_standard_id` and standard check results before using this as a strict production audit trail.
+- The standards layer includes an ISO 27001 Evidence Pack that maps scan evidence to relevant ISO/IEC 27001:2022 Annex A technical control areas. This supports audit evidence, but it does not certify ISO compliance by itself.
+- External tool evidence catalog exists: common tools are mapped to standards, control hints, automation levels, risk levels, guardrails, dashboard panels, report sections, and stored-scan report imports. Nmap/Nikto/Nessus/OpenVAS/Burp/manual-line imports normalize into findings and persist to `scan_findings` plus `scan_external_evidence_sources` metadata when a stored scan is loaded; high-risk tools remain manual/restricted. See `frontend/EXTERNAL_TOOL_EVIDENCE.md`. Actual tool execution runners are future work.
 
 ### Important Files
 
@@ -83,6 +87,7 @@ GET    /api/scan-jobs/{scan_id}
 GET    /api/scans
 GET    /api/scans/{scan_id}
 POST   /api/scans/{scan_id}/cancel
+POST   /api/scans/{scan_id}/external-findings
 GET    /api/scans/{scan_id}/report.md
 PATCH  /api/scans/{scan_id}/findings/{finding_id}
 GET    /api/engagements
@@ -99,6 +104,8 @@ Frontend proxy routes mirror these paths and enforce frontend session auth befor
 - `scan_runs` (includes `custom_headers`/`login_config`/`custom_headers_enc`/`login_config_enc`)
 - `scan_pages`
 - `scan_findings` (includes `evidence_request`/`evidence_response`)
+- `scan_external_evidence_sources`
+- `scan_external_evidence_findings`
 - `audit_events`
 - `scan_progress_events`
 
@@ -168,6 +175,8 @@ evidence_items
 ```
 
 Inline evidence is fine for now. Move to `evidence_items` before storing large bodies, screenshots, or browser DOM snapshots.
+
+**2026-07-07 progress**: external report imports now persist into existing stored scans instead of living only in frontend state. `POST /api/scans/{scan_id}/external-findings` appends normalized imported findings into `scan_findings`, dedupes against existing scan findings using the same rule+URL+parameter/location identity, refreshes `scan_runs` severity counts, stores source metadata in `scan_external_evidence_sources`/`scan_external_evidence_findings` (migration `004_external_evidence_sources.sql`), and records `scan.external_findings_imported` audit details. `StoredScanReport` now returns `externalEvidenceSources`, so dashboard summaries and exports survive refresh/history navigation. The frontend proxy route is `frontend/app/api/scans/[scanId]/external-findings/route.ts`; the parser/catalog layer remains in `frontend/lib/evidence-import.ts` and `frontend/lib/external-tools.ts`. This is still evidence import, not automatic execution of Nmap/Nessus/Burp/etc.
 
 ## Upgrade Phases
 

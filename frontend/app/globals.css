@@ -440,6 +440,80 @@ a.railItem {
   white-space: nowrap;
 }
 
+.standardRail {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr) minmax(220px, auto);
+  gap: 8px;
+  align-items: stretch;
+}
+
+.standardSelect,
+.standardSynopsis,
+.standardIssue {
+  min-height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.standardSelect {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: center;
+  padding: 0 9px;
+}
+
+.standardSelect span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.standardSelect select {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.standardSynopsis {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+}
+
+.standardSynopsis strong {
+  color: var(--accent-dark);
+  font-size: 12px;
+}
+
+.standardSynopsis span {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.standardIssue {
+  display: flex;
+  align-items: center;
+  border-color: var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
 .urlField,
 .engineField,
 .numberField,
@@ -813,7 +887,7 @@ a.railItem {
 
 .metricStrip {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px;
   margin: 12px 0;
 }
@@ -908,6 +982,555 @@ a.railItem {
 
 .metricCard.info strong {
   color: var(--info);
+}
+
+.standardPanel {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.9fr) 150px minmax(0, 1.8fr);
+  gap: 10px;
+  margin: 0 0 12px;
+}
+
+.standardGateSummary,
+.standardGateDecision,
+.standardChecklist {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+
+.standardPanel.pass .standardGateDecision {
+  border-color: color-mix(in srgb, var(--low) 42%, var(--line));
+}
+
+.standardPanel.review .standardGateDecision {
+  border-color: color-mix(in srgb, var(--medium) 42%, var(--line));
+}
+
+.standardPanel.fail .standardGateDecision {
+  border-color: color-mix(in srgb, var(--critical) 42%, var(--line));
+}
+
+.standardGateSummary {
+  padding: 12px 14px;
+}
+
+.standardGateSummary span,
+.standardGateDecision span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.standardGateSummary strong {
+  display: block;
+  margin-top: 5px;
+  color: var(--ink);
+  font-size: 18px;
+  line-height: 1.1;
+}
+
+.standardGateSummary p {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.standardGateDecision {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: 12px;
+  text-align: center;
+}
+
+.standardGateDecision strong {
+  margin-top: 5px;
+  font-size: 23px;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.standardPanel.pass .standardGateDecision strong {
+  color: var(--low);
+}
+
+.standardPanel.review .standardGateDecision strong {
+  color: var(--medium);
+}
+
+.standardPanel.fail .standardGateDecision strong {
+  color: var(--critical);
+}
+
+.standardGateDecision em {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 800;
+}
+
+.standardChecklist {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  padding: 10px;
+}
+
+.standardChecklist div {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 7px 8px;
+}
+
+.standardChecklist div.pass {
+  border-color: color-mix(in srgb, var(--low) 34%, var(--line));
+  background: var(--low-bg);
+}
+
+.standardChecklist div.warn {
+  border-color: var(--warn-line);
+  background: var(--warn-bg);
+}
+
+.standardChecklist div.fail {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+}
+
+.standardChecklist span {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.standardChecklist div.pass span {
+  color: var(--low);
+}
+
+.standardChecklist div.warn span {
+  color: var(--warn-fg);
+}
+
+.standardChecklist div.fail span {
+  color: var(--danger-fg);
+}
+
+.standardChecklist strong {
+  display: block;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.standardEvidenceMap {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  padding: 10px;
+}
+
+.standardEvidenceMap span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.standardEvidenceMap strong {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--info-bg);
+  color: var(--info);
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 850;
+}
+
+.toolEvidencePanel {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.75fr) minmax(0, 1.25fr);
+  gap: 10px;
+  margin: 0 0 12px;
+}
+
+.toolEvidenceIntro,
+.toolEvidenceGrid {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+
+.toolEvidenceIntro {
+  padding: 12px 14px;
+}
+
+.toolEvidenceIntro span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.toolEvidenceIntro strong {
+  display: block;
+  margin-top: 5px;
+  color: var(--ink);
+  font-size: 18px;
+}
+
+.toolEvidenceIntro p {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.toolEvidenceGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  padding: 10px;
+}
+
+.toolEvidenceCard {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--info);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 8px 9px;
+}
+
+.toolEvidenceCard.risk-low {
+  border-left-color: var(--low);
+}
+
+.toolEvidenceCard.risk-medium {
+  border-left-color: var(--medium);
+}
+
+.toolEvidenceCard.risk-high {
+  border-left-color: var(--high);
+}
+
+.toolEvidenceCard.risk-critical {
+  border-left-color: var(--critical);
+}
+
+.toolEvidenceCard span,
+.toolEvidenceCard em {
+  display: block;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolEvidenceCard strong {
+  display: block;
+  overflow: hidden;
+  margin: 4px 0;
+  color: var(--ink);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolEvidenceCard em {
+  font-style: normal;
+  font-weight: 750;
+}
+
+.externalImportBox {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  padding: 10px;
+}
+
+.externalImportHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+}
+
+.externalImportHead span,
+.externalImportControls span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.externalImportHead strong {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.externalImportControls {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 170px;
+  gap: 8px;
+}
+
+.externalImportControls label {
+  min-width: 0;
+}
+
+.externalImportControls select {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0 10px;
+  outline: 0;
+}
+
+.importFileButton {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent-tint);
+  color: var(--accent-dark);
+  cursor: pointer;
+  overflow: hidden;
+  font-weight: 850;
+}
+
+.importFileButton input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.externalImportMessage,
+.externalImportWarning {
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.externalImportMessage {
+  background: var(--low-bg);
+  color: var(--low);
+}
+
+.externalImportWarning {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.externalImportList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.externalImportList span {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.riskMetric em {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
+.riskMetric.risk-clean,
+.riskBadge.risk-clean,
+.riskSummaryCard.risk-clean {
+  --metric-color: var(--low);
+}
+
+.riskMetric.risk-low,
+.riskBadge.risk-low,
+.riskSummaryCard.risk-low {
+  --metric-color: var(--low);
+}
+
+.riskMetric.risk-medium,
+.riskBadge.risk-medium,
+.riskSummaryCard.risk-medium {
+  --metric-color: var(--medium);
+}
+
+.riskMetric.risk-high,
+.riskBadge.risk-high,
+.riskSummaryCard.risk-high {
+  --metric-color: var(--high);
+}
+
+.riskMetric.risk-critical,
+.riskBadge.risk-critical,
+.riskSummaryCard.risk-critical {
+  --metric-color: var(--critical);
+}
+
+.riskMetric strong {
+  color: var(--metric-color);
+}
+
+.riskPanel {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.1fr) minmax(180px, 0.7fr) minmax(280px, 1.4fr) minmax(280px, 1.4fr);
+  gap: 10px;
+  margin: 0 0 12px;
+}
+
+.riskSummaryCard,
+.riskMiniGrid > div,
+.priorityList,
+.nextActionList {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+
+.riskSummaryCard {
+  border-left: 4px solid var(--metric-color);
+  padding: 12px 14px;
+}
+
+.riskSummaryCard span,
+.riskMiniGrid span,
+.priorityList > span,
+.nextActionList > span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.riskSummaryCard strong {
+  display: block;
+  margin-top: 6px;
+  color: var(--metric-color);
+  font-size: 21px;
+  line-height: 1;
+}
+
+.riskSummaryCard p {
+  margin: 8px 0 0;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.riskMiniGrid {
+  display: grid;
+  gap: 10px;
+}
+
+.riskMiniGrid > div {
+  padding: 11px 12px;
+}
+
+.riskMiniGrid strong {
+  display: block;
+  margin-top: 5px;
+  color: var(--ink);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.priorityList,
+.nextActionList {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  padding: 12px;
+}
+
+.priorityList button {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  padding: 6px 8px;
+  text-align: left;
+}
+
+.priorityList button:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.priorityList button strong,
+.nextActionList strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.priorityList em {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+}
+
+.nextActionList strong {
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  background: var(--panel-soft);
+  padding: 7px 9px;
+  white-space: normal;
 }
 
 .workGrid {
@@ -1371,6 +1994,27 @@ code {
   color: var(--low);
 }
 
+.historyRisk {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+}
+
+.riskBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 62px;
+  border: 1px solid color-mix(in srgb, var(--metric-color) 42%, var(--line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--metric-color) 14%, transparent);
+  color: var(--metric-color);
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
 .contextGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1509,7 +2153,7 @@ code {
 
 .historyHead {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 100px 80px 110px 140px;
+  grid-template-columns: minmax(0, 1fr) 100px 84px 80px 110px 140px;
   gap: 12px;
   align-items: center;
   min-height: 36px;
@@ -1523,7 +2167,7 @@ code {
 
 .historyFullRecord {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 100px 80px 110px 140px;
+  grid-template-columns: minmax(0, 1fr) 100px 84px 80px 110px 140px;
   gap: 12px;
   align-items: center;
   width: 100%;
@@ -1871,6 +2515,26 @@ code {
     grid-template-columns: 1fr;
   }
 
+  .riskPanel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .standardPanel {
+    grid-template-columns: 1fr;
+  }
+
+  .toolEvidencePanel {
+    grid-template-columns: 1fr;
+  }
+
+  .toolEvidenceGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .standardChecklist {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .scanCommand {
     grid-template-columns: minmax(260px, 1fr) 112px 124px repeat(3, minmax(82px, auto)) minmax(112px, auto);
   }
@@ -1888,6 +2552,13 @@ code {
 
   .scanCommand,
   .metricStrip,
+  .standardRail,
+  .standardPanel,
+  .standardChecklist,
+  .toolEvidencePanel,
+  .toolEvidenceGrid,
+  .externalImportControls,
+  .riskPanel,
   .findingsToolbar,
   .engagementPanel,
   .loginFlowGrid,
@@ -1933,6 +2604,31 @@ code {
 
   .actionButtons > button {
     min-height: 42px;
+  }
+
+  .historyHead {
+    display: none;
+  }
+
+  .historyFullRecord {
+    grid-template-columns: 1fr;
+    gap: 7px;
+    align-items: start;
+  }
+
+  .historyRisk {
+    justify-items: start;
+  }
+
+  .standardSelect,
+  .standardSynopsis {
+    grid-template-columns: 1fr;
+    gap: 3px;
+    padding: 8px 10px;
+  }
+
+  .standardSynopsis span {
+    white-space: normal;
   }
 }
 
@@ -3042,6 +3738,19 @@ code {
   color: var(--muted);
   background: var(--chip-bg);
   border: 1px solid var(--line);
+}
+
+.validationTag {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  background: var(--accent-tint);
+  color: var(--accent-dark);
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
 }
 
 /* Coverage grid */

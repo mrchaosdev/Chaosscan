@@ -17,14 +17,42 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
-  Square
+  Square,
+  Trash2,
+  Upload
 } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { NavRail } from "@/components/NavRail";
 import { Pagination } from "@/components/Pagination";
+import {
+  buildRiskSnapshot,
+  remediationPriority,
+  riskFromCounts,
+  riskToneClass,
+  type RiskLevel,
+  validationLabel
+} from "@/lib/risk";
+import {
+  ASSESSMENT_STANDARDS,
+  buildStandardChecklist,
+  getAssessmentStandard,
+  type AssessmentStandardId,
+  validateStandardPreflight
+} from "@/lib/standards";
+import {
+  automationLabel,
+  riskLabel as externalToolRiskLabel,
+  toolEvidenceForStandard
+} from "@/lib/external-tools";
+import {
+  parseExternalEvidence,
+  supportedImportTools,
+  type ExternalEvidenceImport
+} from "@/lib/evidence-import";
 import { cvssLabel, cweFor, owaspFor } from "@/lib/taxonomy";
 import type {
   EngagementSummary,
+  ExternalEvidenceSource,
   RuleSet,
   ScanFinding,
   ScanHistoryResponse,
@@ -43,6 +71,16 @@ type ProfileOption = Exclude<ScanProfile, "custom">;
 type SeverityFilter = "all" | "critical" | "high" | "medium" | "low" | "info";
 type SortMode = "severity" | "title" | "confidence" | "location";
 type InspectorTab = "evidence" | "remediation" | "references" | "raw";
+
+type ExternalEvidenceSummary = {
+  id: string;
+  toolName: string;
+  fileName: string;
+  submittedFindingCount: number;
+  insertedFindingCount: number;
+  warningCount: number;
+  importedAt: string;
+};
 
 const severityOrder: Record<string, number> = {
   critical: 5, high: 4, medium: 3, low: 2, info: 1
@@ -67,11 +105,12 @@ export default function Home() {
       ? ""
       : new URLSearchParams(window.location.search).get("target") ?? ""
   );
-  const [scanProfile, setScanProfile] = useState<ScanProfile>("quick");
-  const [maxPages, setMaxPages]       = useState(scanProfiles.quick.maxPages);
-  const [activeChecks, setActiveChecks] = useState(false);
+  const [scanProfile, setScanProfile] = useState<ScanProfile>("custom");
+  const [assessmentStandard, setAssessmentStandard] = useState<AssessmentStandardId>("client_acceptance");
+  const [maxPages, setMaxPages]       = useState(getAssessmentStandard("client_acceptance").defaults.maxPages);
+  const [activeChecks, setActiveChecks] = useState(getAssessmentStandard("client_acceptance").defaults.activeChecks);
   const [scanEngine, setScanEngine]     = useState("rulescan");
-  const [authorized, setAuthorized]     = useState(false);
+  const [authorized, setAuthorized]     = useState(getAssessmentStandard("client_acceptance").defaults.authorized);
   const [authExpanded, setAuthExpanded] = useState(false);
   const [customHeadersText, setCustomHeadersText] = useState("");
   const [loginFlowEnabled, setLoginFlowEnabled] = useState(false);
@@ -116,6 +155,9 @@ export default function Home() {
   const [historyEnabled, setHistoryEnabled] = useState(false);
   const [history, setHistory]         = useState<ScanRunSummary[]>([]);
   const [selectedFindingKey, setSelectedFindingKey] = useState<string | null>(null);
+  const [externalToolId, setExternalToolId] = useState("nmap");
+  const [externalImports, setExternalImports] = useState<ExternalEvidenceImport[]>([]);
+  const [externalImportMessage, setExternalImportMessage] = useState("");
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("all");
   const [query, setQuery]             = useState("");
   const [sortMode, setSortMode]       = useState<SortMode>("severity");
@@ -210,6 +252,56 @@ export default function Home() {
   );
 
   const severityCounts = useMemo(() => countBySeverity(reportFindings), [reportFindings]);
+  const riskSnapshot = useMemo(
+    () => buildRiskSnapshot(reportFindings, reportPages),
+    [reportFindings, reportPages]
+  );
+  const selectedStandard = useMemo(
+    () => getAssessmentStandard(assessmentStandard),
+    [assessmentStandard]
+  );
+  const parsedScopeHosts = useMemo(() => parseScopeHosts(scopeHostsText), [scopeHostsText]);
+  const hasAuthMaterial = useMemo(
+    () => hasConfiguredAuthMaterial({
+      customHeadersText,
+      loginFlowEnabled,
+      loginUrl,
+      loginUsername,
+      loginPassword
+    }),
+    [customHeadersText, loginFlowEnabled, loginPassword, loginUrl, loginUsername]
+  );
+  const standardChecklist = useMemo(
+    () => buildStandardChecklist(assessmentStandard, report, currentScan, { hasAuthMaterial }),
+    [assessmentStandard, currentScan, hasAuthMaterial, report]
+  );
+  const externalToolEvidence = useMemo(
+    () => toolEvidenceForStandard(assessmentStandard),
+    [assessmentStandard]
+  );
+  const importToolOptions = useMemo(() => supportedImportTools(), []);
+  const externalEvidenceSummaries = useMemo(
+    () => currentScan?.id
+      ? (currentScan.externalEvidenceSources ?? []).map(externalSourceToSummary)
+      : externalImports.map(externalImportToSummary),
+    [currentScan, externalImports]
+  );
+  const externalImportFindingCount = useMemo(
+    () => externalEvidenceSummaries.reduce((sum, item) => sum + item.insertedFindingCount, 0),
+    [externalEvidenceSummaries]
+  );
+  const standardPreflightIssues = useMemo(
+    () => validateStandardPreflight(assessmentStandard, {
+      activeChecks,
+      engine: scanEngine,
+      authorized,
+      authorizedBy,
+      scopeHosts: parsedScopeHosts,
+      hasAuthMaterial,
+      maxPages
+    }),
+    [activeChecks, assessmentStandard, authorized, authorizedBy, hasAuthMaterial, maxPages, parsedScopeHosts, scanEngine]
+  );
   const selectedFinding = useMemo(
     () => visibleFindings.find((f, i) => findingKey(f, i) === selectedFindingKey) ?? visibleFindings[0] ?? null,
     [selectedFindingKey, visibleFindings]
@@ -234,6 +326,17 @@ export default function Home() {
     setMaxPages(scanProfiles[profile].maxPages);
     setActiveChecks(scanProfiles[profile].activeChecks);
     setScanEngine(scanProfiles[profile].engine);
+  }
+
+  function applyAssessmentStandard(standardId: AssessmentStandardId) {
+    const standard = getAssessmentStandard(standardId);
+    setAssessmentStandard(standardId);
+    setScanProfile("custom");
+    setMaxPages(standard.defaults.maxPages);
+    setActiveChecks(standard.defaults.activeChecks);
+    setScanEngine(standard.defaults.engine);
+    setAuthorized(standard.defaults.authorized);
+    if (standard.requirements.authMaterial) setAuthExpanded(true);
   }
 
   async function submitScan(event: FormEvent<HTMLFormElement>) {
@@ -273,6 +376,21 @@ export default function Home() {
       extraFieldsText: loginExtraFieldsText
     });
 
+    const standardIssues = validateStandardPreflight(assessmentStandard, {
+      activeChecks,
+      engine: scanEngine,
+      authorized,
+      authorizedBy,
+      scopeHosts: parseScopeHosts(scopeHostsText),
+      hasAuthMaterial: Object.keys(customHeaders).length > 0 || Boolean(login),
+      maxPages
+    });
+    if (standardIssues.length > 0) {
+      setStatus("error");
+      setMessage(`Standard gate: ${standardIssues[0]}`);
+      return;
+    }
+
     if (scanEngine === "zap" && (login || Object.keys(customHeaders).length > 0)) {
       setStatus("error");
       setMessage("Authenticated scans use the Chaos engine; ZAP runs unauthenticated for now");
@@ -285,6 +403,8 @@ export default function Home() {
     setReport(defaultReport);
     setCurrentScan(null);
     setSelectedFindingKey(null);
+    setExternalImports([]);
+    setExternalImportMessage("");
     setFindingsPage(1);
 
     try {
@@ -357,6 +477,8 @@ export default function Home() {
     setCanceling(false);
     setMessage("Loading report");
     setSelectedFindingKey(null);
+    setExternalImports([]);
+    setExternalImportMessage("");
 
     try {
       const res     = await fetch(`/api/scans/${scanId}`, { cache: "no-store" });
@@ -412,13 +534,13 @@ export default function Home() {
 
   function downloadHtmlReport() {
     if (!report.finishedAt) return;
-    const blob = new Blob([renderHtmlReport(report, currentScan)], { type: "text/html" });
+    const blob = new Blob([renderHtmlReport(report, currentScan, { standardId: assessmentStandard, hasAuthMaterial, externalEvidenceSources: externalEvidenceSummaries })], { type: "text/html" });
     downloadBlob(blob, `chaos-${Date.now()}.html`);
   }
 
   function downloadMarkdownReport() {
     if (!report.finishedAt) return;
-    const blob = new Blob([renderMarkdownReport(report, currentScan)], { type: "text/markdown" });
+    const blob = new Blob([renderMarkdownReport(report, currentScan, assessmentStandard, hasAuthMaterial, externalEvidenceSummaries)], { type: "text/markdown" });
     downloadBlob(blob, `chaos-${Date.now()}.md`);
   }
 
@@ -426,8 +548,73 @@ export default function Home() {
     if (!report.finishedAt) return;
     const win = window.open("", "_blank");
     if (!win) return;
-    win.document.write(renderHtmlReport(report, currentScan, { autoPrint: true }));
+    win.document.write(renderHtmlReport(report, currentScan, { autoPrint: true, standardId: assessmentStandard, hasAuthMaterial, externalEvidenceSources: externalEvidenceSummaries }));
     win.document.close();
+  }
+
+  async function importExternalEvidence(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+
+    try {
+      const raw = await file.text();
+      const parsed = parseExternalEvidence(externalToolId, file.name, raw);
+      setExternalImports((previous) => [parsed, ...previous]);
+      setExternalImportMessage(
+        parsed.findingCount > 0
+          ? `Imported ${parsed.findingCount} finding${parsed.findingCount === 1 ? "" : "s"} from ${parsed.toolName}`
+          : `No findings imported from ${parsed.toolName}`
+      );
+
+      if (parsed.findingCount > 0) {
+        if (currentScan?.id) {
+          const response = await fetch(`/api/scans/${currentScan.id}/external-findings`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              toolId: parsed.toolId,
+              toolName: parsed.toolName,
+              fileName: parsed.fileName,
+              warnings: parsed.warnings,
+              findings: parsed.findings
+            })
+          });
+          const payload = (await response.json()) as StoredScanReport & { error?: string };
+          if (!response.ok) throw new Error(payload.error ?? "Could not persist imported evidence");
+          setCurrentScan(payload);
+          setReport(storedToReport(payload));
+          const latestSource = payload.externalEvidenceSources?.[0];
+          const insertedCount = latestSource?.insertedFindingCount ?? parsed.findingCount;
+          setExternalImportMessage(
+            `Persisted ${insertedCount}/${parsed.findingCount} imported finding${parsed.findingCount === 1 ? "" : "s"} from ${parsed.toolName}`
+          );
+        } else {
+          const now = new Date().toISOString();
+          setReport((previous) => ({
+            ...previous,
+            target: previous.target || target || `external://${parsed.toolId}`,
+            startedAt: previous.startedAt || now,
+            finishedAt: previous.finishedAt || now,
+            findings: [...previous.findings, ...parsed.findings]
+          }));
+          setStatus((previous) => previous === "idle" ? "done" : previous);
+        }
+        setFindingsPage(1);
+      }
+    } catch (error) {
+      setExternalImportMessage(error instanceof Error ? error.message : "Could not import external evidence");
+    }
+  }
+
+  function clearExternalEvidence() {
+    setExternalImports([]);
+    setExternalImportMessage("");
+    if (currentScan?.id) return;
+    setReport((previous) => ({
+      ...previous,
+      findings: previous.findings.filter((finding) => !finding.instanceId?.startsWith("external-"))
+    }));
   }
 
   function replaceFinding(updated: ScanFinding) {
@@ -512,6 +699,29 @@ export default function Home() {
                 </button>
               ))}
               {scanProfile === "custom" && <span className="customProfilePill">Custom</span>}
+            </div>
+
+            <div className="standardRail">
+              <label className="standardSelect">
+                <span>Testing Standard</span>
+                <select
+                  value={assessmentStandard}
+                  onChange={(e) => applyAssessmentStandard(e.target.value as AssessmentStandardId)}
+                >
+                  {ASSESSMENT_STANDARDS.map((standard) => (
+                    <option key={standard.id} value={standard.id}>{standard.label}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="standardSynopsis">
+                <strong>{selectedStandard.shortLabel}</strong>
+                <span>{selectedStandard.summary}</span>
+              </div>
+              {standardPreflightIssues.length > 0 && (
+                <div className="standardIssue">
+                  {standardPreflightIssues[0]}
+                </div>
+              )}
             </div>
 
             <label className="urlField">
@@ -822,6 +1032,7 @@ export default function Home() {
         )}
 
         <section className="metricStrip" aria-label="Finding totals">
+          <RiskMetric score={riskSnapshot.score} label={riskSnapshot.label} level={riskSnapshot.level} />
           <Metric title="Critical" value={severityCounts.critical} severity="critical" />
           <Metric title="High"     value={severityCounts.high}     severity="high" />
           <Metric title="Medium"   value={severityCounts.medium}   severity="medium" />
@@ -834,6 +1045,151 @@ export default function Home() {
           {enabledRuleCount} checks enabled ({passiveRuleCount} passive · {activeRuleModeCount} active)
           {" - "}{owaspCategoriesTested}/10 OWASP Top 10 categories covered
         </div>
+
+        <section className={`standardPanel ${standardChecklist.decision}`} aria-label="Assessment standard gate">
+          <div className="standardGateSummary">
+            <span>Assessment Standard</span>
+            <strong>{standardChecklist.standard.label}</strong>
+            <p>{standardChecklist.standard.summary}</p>
+          </div>
+          <div className="standardGateDecision">
+            <span>Gate</span>
+            <strong>{standardChecklist.decisionLabel}</strong>
+            <em>{standardChecklist.passed}/{standardChecklist.total} checks met</em>
+          </div>
+          <div className="standardChecklist">
+            {standardChecklist.checks.map((check) => (
+              <div className={check.status} key={check.id} title={check.detail}>
+                <span>{check.status}</span>
+                <strong>{check.label}</strong>
+              </div>
+            ))}
+          </div>
+          {standardChecklist.standard.evidenceControls?.length ? (
+            <div className="standardEvidenceMap">
+              <span>Evidence Map</span>
+              {standardChecklist.standard.evidenceControls.map((control) => (
+                <strong key={control.id}>{control.id} {control.label}</strong>
+              ))}
+            </div>
+          ) : null}
+        </section>
+
+        <section className="toolEvidencePanel" aria-label="External tool evidence catalog">
+          <div className="toolEvidenceIntro">
+            <span>External Evidence Sources</span>
+            <strong>{externalToolEvidence.length} tools mapped</strong>
+            <p>Use these as import/manual evidence sources for the selected standard. Restricted tools stay operator-controlled.</p>
+          </div>
+          <div className="toolEvidenceGrid">
+            {externalToolEvidence.slice(0, 8).map((tool) => (
+              <div className={`toolEvidenceCard risk-${tool.risk}`} key={tool.id} title={tool.guardrail}>
+                <span>{tool.group}</span>
+                <strong>{tool.name}</strong>
+                <em>{automationLabel(tool.automation)} · {externalToolRiskLabel(tool.risk)} risk</em>
+              </div>
+            ))}
+          </div>
+          <div className="externalImportBox">
+            <div className="externalImportHead">
+              <div>
+                <span>Import Evidence</span>
+                <strong>{externalImportFindingCount} imported findings</strong>
+              </div>
+              {externalImports.length > 0 && (
+                <button
+                  className="iconButton"
+                  onClick={clearExternalEvidence}
+                  title={currentScan?.id ? "Clear import summary" : "Clear imported evidence"}
+                  type="button"
+                >
+                  <Trash2 size={16} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <div className="externalImportControls">
+              <label>
+                <span>Tool</span>
+                <select value={externalToolId} onChange={(event) => setExternalToolId(event.target.value)}>
+                  {importToolOptions.map((tool) => (
+                    <option key={tool.id} value={tool.id}>{tool.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="importFileButton">
+                <Upload size={15} aria-hidden="true" />
+                <span>Upload Report</span>
+                <input
+                  accept=".xml,.nessus,.json,.txt,.csv,.log"
+                  onChange={(event) => void importExternalEvidence(event)}
+                  type="file"
+                />
+              </label>
+            </div>
+            {externalImportMessage && <div className="externalImportMessage">{externalImportMessage}</div>}
+            {externalImports[0]?.warnings.length ? (
+              <div className="externalImportWarning">{externalImports[0].warnings[0]}</div>
+            ) : null}
+            {externalEvidenceSummaries.length > 0 && (
+              <div className="externalImportList">
+                {externalEvidenceSummaries.slice(0, 4).map((item) => (
+                  <span key={item.id}>
+                    {item.toolName}: {item.insertedFindingCount}/{item.submittedFindingCount} from {item.fileName}
+                    {item.warningCount > 0 ? ` (${item.warningCount} warning${item.warningCount === 1 ? "" : "s"})` : ""}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className="riskPanel" aria-label="Risk intelligence">
+          <div className={`riskSummaryCard ${riskToneClass(riskSnapshot.level)}`}>
+            <span>Risk Snapshot</span>
+            <strong>{riskSnapshot.label}</strong>
+            <p>{riskSnapshot.summary}</p>
+          </div>
+          <div className="riskMiniGrid">
+            <div>
+              <span>Evidence Ready</span>
+              <strong>{riskSnapshot.evidenceReady}/{reportFindings.length || 0}</strong>
+            </div>
+            <div>
+              <span>Affected URLs</span>
+              <strong>{riskSnapshot.affectedUrls}</strong>
+            </div>
+          </div>
+          <div className="priorityList">
+            <span>Top Priorities</span>
+            {riskSnapshot.topFindings.length > 0 ? (
+              riskSnapshot.topFindings.slice(0, 3).map((finding) => (
+                <button
+                  key={`${finding.id}-${finding.url}-${finding.parameter ?? "none"}`}
+                  onClick={() => {
+                    const index = visibleFindings.findIndex((item) =>
+                      item.id === finding.id &&
+                      item.url === finding.url &&
+                      (item.parameter ?? "none") === (finding.parameter ?? "none")
+                    );
+                    if (index >= 0) setSelectedFindingKey(findingKey(visibleFindings[index], index));
+                  }}
+                  type="button"
+                >
+                  <SeverityBadge severity={finding.severity} />
+                  <strong>{finding.title}</strong>
+                </button>
+              ))
+            ) : (
+              <em>No priorities yet</em>
+            )}
+          </div>
+          <div className="nextActionList">
+            <span>Next Actions</span>
+            {riskSnapshot.nextActions.map((action) => (
+              <strong key={action}>{action}</strong>
+            ))}
+          </div>
+        </section>
 
         <section className="workGrid">
           <section className="surface resultsSurface">
@@ -959,6 +1315,7 @@ export default function Home() {
                     </span>
                     {cweFor(selectedFinding.id) && <span className="taxTag">{cweFor(selectedFinding.id)}</span>}
                     {owaspFor(selectedFinding.id) && <span className="taxTag">OWASP {owaspFor(selectedFinding.id)}</span>}
+                    <span className="validationTag">{validationLabel(selectedFinding)}</span>
                   </div>
                   <h3>{selectedFinding.title}</h3>
                   <div className="tabs">
@@ -1019,10 +1376,19 @@ export default function Home() {
                         {scan.status} · {durationBetween(scan.startedAt, scan.finishedAt)} · {formatTime(scan.finishedAt ?? scan.createdAt)}
                       </span>
                     </div>
-                    <div className="historyCounts">
-                      <span className="highCount">{scan.criticalCount + scan.highCount}</span>
-                      <span className="mediumCount">{scan.mediumCount}</span>
-                      <span className="lowCount">{scan.lowCount}</span>
+                    <div className="historyRisk">
+                      <RiskBadge
+                        critical={scan.criticalCount}
+                        high={scan.highCount}
+                        medium={scan.mediumCount}
+                        low={scan.lowCount}
+                        total={scan.findingCount}
+                      />
+                      <div className="historyCounts">
+                        <span className="highCount">{scan.criticalCount + scan.highCount}</span>
+                        <span className="mediumCount">{scan.mediumCount}</span>
+                        <span className="lowCount">{scan.lowCount}</span>
+                      </div>
                     </div>
                   </button>
                 ))}
@@ -1073,6 +1439,18 @@ function parseCustomHeaders(text: string): Record<string, string> {
     }
   }
   return headers;
+}
+
+function hasConfiguredAuthMaterial(input: {
+  customHeadersText: string;
+  loginFlowEnabled: boolean;
+  loginUrl: string;
+  loginUsername: string;
+  loginPassword: string;
+}) {
+  if (Object.keys(parseCustomHeaders(input.customHeadersText)).length > 0) return true;
+  if (!input.loginFlowEnabled) return false;
+  return Boolean(input.loginUrl.trim() && input.loginUsername.trim() && input.loginPassword);
 }
 
 type LoginConfigInput = {
@@ -1148,6 +1526,30 @@ function storedToReport(payload: StoredScanReport): ScanReport {
     options: payload.options,
     pages: Array.isArray(payload.pages) ? payload.pages : [],
     findings: Array.isArray(payload.findings) ? payload.findings : []
+  };
+}
+
+function externalSourceToSummary(source: ExternalEvidenceSource): ExternalEvidenceSummary {
+  return {
+    id: source.id,
+    toolName: source.toolName,
+    fileName: source.fileName ?? "n/a",
+    submittedFindingCount: source.submittedFindingCount,
+    insertedFindingCount: source.insertedFindingCount,
+    warningCount: source.warningCount,
+    importedAt: source.createdAt
+  };
+}
+
+function externalImportToSummary(item: ExternalEvidenceImport): ExternalEvidenceSummary {
+  return {
+    id: item.id,
+    toolName: item.toolName,
+    fileName: item.fileName,
+    submittedFindingCount: item.findingCount,
+    insertedFindingCount: item.findingCount,
+    warningCount: item.warnings.length,
+    importedAt: item.importedAt
   };
 }
 
@@ -1345,6 +1747,39 @@ function Metric({ title, value, severity }: { title: string; value: number; seve
   );
 }
 
+function RiskMetric({ score, label, level }: { score: number; label: string; level: RiskLevel }) {
+  return (
+    <div className={`metricCard riskMetric ${riskToneClass(level)}`}>
+      <span>Risk Score</span>
+      <strong>{score}</strong>
+      <em>{label}</em>
+    </div>
+  );
+}
+
+function RiskBadge({
+  critical,
+  high,
+  medium,
+  low,
+  total
+}: {
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  total: number;
+}) {
+  const risk = riskFromCounts({
+    criticalCount: critical,
+    highCount: high,
+    mediumCount: medium,
+    lowCount: low,
+    findingCount: total
+  });
+  return <span className={`riskBadge ${riskToneClass(risk.level)}`}>{risk.label}</span>;
+}
+
 function ContextStat({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
   return (
     <div className="contextStat">
@@ -1448,6 +1883,7 @@ function InspectorContent({
       <div className="remediationStack">
         <dl>
           <div><dt>Remediation</dt><dd>{finding.remediation}</dd></div>
+          <div><dt>Priority guidance</dt><dd>{remediationPriority(finding)}</dd></div>
         </dl>
         <div className="workflowEditor">
           <label>
@@ -1510,6 +1946,7 @@ function InspectorContent({
     <dl>
       <div><dt>URL</dt><dd><code>{finding.url}</code></dd></div>
       <div><dt>Location</dt><dd>{finding.parameter ?? finding.location}</dd></div>
+      <div><dt>Validation</dt><dd>{validationLabel(finding)}</dd></div>
       <div><dt>Evidence</dt><dd>{finding.evidence}</dd></div>
       {(finding.evidenceRequest || finding.evidenceResponse) && (
         <div>
@@ -1578,7 +2015,12 @@ const REPORT_SEV: Record<string, { fg: string; bg: string; label: string }> = {
 function renderHtmlReport(
   report: ScanReport,
   scan: StoredScanReport | null,
-  opts: { autoPrint?: boolean } = {}
+  opts: {
+    autoPrint?: boolean;
+    standardId?: AssessmentStandardId;
+    hasAuthMaterial?: boolean;
+    externalEvidenceSources?: ExternalEvidenceSummary[];
+  } = {}
 ) {
   const order = ["critical", "high", "medium", "low", "info"] as const;
   const counts = order.reduce<Record<string, number>>((acc, s) => {
@@ -1586,9 +2028,24 @@ function renderHtmlReport(
     return acc;
   }, {});
   const total = report.findings.length;
-  const risk = order.find((s) => counts[s] > 0) ?? "low";
-  const riskLabel = total === 0 ? "CLEAN" : REPORT_SEV[risk].label.toUpperCase();
-  const riskColor = total === 0 ? "#15803d" : REPORT_SEV[risk].fg;
+  const riskSnapshot = buildRiskSnapshot(report.findings, report.pages);
+  const riskColors: Record<RiskLevel, string> = {
+    clean: "#15803d",
+    low: "#15803d",
+    medium: "#b45309",
+    high: "#c2410c",
+    critical: "#b42318"
+  };
+  const riskLabel = riskSnapshot.level === "clean" ? "CLEAN" : riskSnapshot.label.toUpperCase();
+  const riskColor = riskColors[riskSnapshot.level];
+  const standardChecklist = buildStandardChecklist(
+    opts.standardId ?? "client_acceptance",
+    report,
+    scan,
+    { hasAuthMaterial: opts.hasAuthMaterial }
+  );
+  const externalTools = toolEvidenceForStandard(standardChecklist.standard.id);
+  const importedEvidence = opts.externalEvidenceSources ?? [];
 
   let host = report.target;
   try { host = new URL(report.target).hostname; } catch { /* keep raw */ }
@@ -1663,6 +2120,49 @@ function renderHtmlReport(
         </div>
       </div>`;
 
+  const controlMapSection = standardChecklist.standard.evidenceControls?.length ? `
+      <div class="section">
+        <div class="h">Control Evidence Map</div>
+        <div class="controlMap">
+          ${standardChecklist.standard.evidenceControls.map((control) => `
+            <div class="controlMapCard">
+              <div><span class="controlId">${escapeHtml(control.id)}</span><strong>${escapeHtml(control.label)}</strong></div>
+              <p>${escapeHtml(control.evidence)}</p>
+              <p class="limit"><strong>Limit:</strong> ${escapeHtml(control.limitation)}</p>
+            </div>`).join("")}
+        </div>
+      </div>` : "";
+
+  const externalToolsSection = externalTools.length ? `
+      <div class="section">
+        <div class="h">External Evidence Sources</div>
+        <div class="toolMap">
+          ${externalTools.map((tool) => `
+            <div class="toolMapCard">
+              <span class="toolGroup">${escapeHtml(tool.group)}</span>
+              <strong>${escapeHtml(tool.name)}</strong>
+              <em>${escapeHtml(automationLabel(tool.automation))} | ${escapeHtml(externalToolRiskLabel(tool.risk))} risk</em>
+              <p>${escapeHtml(tool.summary)}</p>
+              <p><strong>Evidence:</strong> ${escapeHtml(tool.evidence.join(", "))}</p>
+              <p><strong>Guardrail:</strong> ${escapeHtml(tool.guardrail)}</p>
+            </div>`).join("")}
+        </div>
+      </div>` : "";
+
+  const importedEvidenceSection = importedEvidence.length ? `
+      <div class="section">
+        <div class="h">Imported Evidence Summary</div>
+        <div class="importSummary">
+          <div class="importSummaryRow"><span>Tool</span><span>File</span><span>Inserted/Submitted</span></div>
+          ${importedEvidence.map((item) => `
+            <div class="importSummaryRow">
+              <strong>${escapeHtml(item.toolName)}</strong>
+              <span>${escapeHtml(item.fileName)}</span>
+              <span>${item.insertedFindingCount}/${item.submittedFindingCount}</span>
+            </div>`).join("")}
+        </div>
+      </div>` : "";
+
   const evidenceEntries = sorted
     .map((f, i) => ({ f, num: i + 1 }))
     .filter(({ f }) => f.evidenceRequest || f.evidenceResponse);
@@ -1725,6 +2225,44 @@ function renderHtmlReport(
       .stats { display: flex; gap: 26px; flex-wrap: wrap; background: #f8fafc; border: 1px solid #e6ebf1; border-radius: 10px; padding: 16px 22px; }
       .stats .k { font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #64748b; }
       .stats .v { font-size: 17px; font-weight: 700; margin-top: 2px; }
+      .riskInsight { display: grid; grid-template-columns: 1fr 140px 120px; gap: 10px; margin-top: 14px; }
+      .riskInsight div, .nextActions span { border: 1px solid #e6ebf1; border-radius: 10px; background: #fff; padding: 12px 14px; }
+      .riskInsight strong, .riskInsight span { display: block; }
+      .riskInsight strong { font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #64748b; margin-bottom: 4px; }
+      .riskInsight span { font-size: 12.5px; line-height: 1.45; }
+      .nextActions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+      .nextActions span { font-size: 12px; color: #0f172a; }
+      .standardReport { border: 1px solid #e6ebf1; border-radius: 10px; overflow: hidden; }
+      .standardReportHead { display: grid; grid-template-columns: 1fr 130px; gap: 16px; align-items: center; background: #f8fafc; padding: 16px 18px; }
+      .standardReportHead span { display: block; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #64748b; font-weight: 700; }
+      .standardReportHead strong { display: block; margin-top: 4px; font-size: 17px; }
+      .standardReportHead p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.45; color: #334155; }
+      .standardDecision { text-align: right; }
+      .standardDecision strong { color: ${standardChecklist.decision === "pass" ? "#15803d" : standardChecklist.decision === "review" ? "#b45309" : "#b42318"}; text-transform: uppercase; }
+      .standardReportChecks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; }
+      .standardReportChecks div { border-top: 1px solid #e6ebf1; padding: 11px 14px; }
+      .standardReportChecks div:nth-child(odd) { border-right: 1px solid #e6ebf1; }
+      .standardReportChecks span { display: inline-block; min-width: 42px; margin-right: 8px; border-radius: 999px; padding: 2px 7px; font-size: 10px; font-weight: 800; text-transform: uppercase; text-align: center; }
+      .standardReportChecks .pass span { background: #e9f9ef; color: #15803d; }
+      .standardReportChecks .warn span { background: #fdf6e3; color: #b45309; }
+      .standardReportChecks .fail span { background: #fdecec; color: #b42318; }
+      .standardReportChecks strong { font-size: 12.5px; }
+      .controlMap { display: grid; gap: 12px; }
+      .controlMapCard { border: 1px solid #e6ebf1; border-radius: 10px; padding: 14px 16px; page-break-inside: avoid; }
+      .controlMapCard .controlId { display: inline-block; min-width: 54px; margin-right: 8px; border-radius: 999px; background: #e8effd; color: #1d4ed8; padding: 3px 8px; font-size: 11px; font-weight: 800; }
+      .controlMapCard strong { font-size: 13.5px; }
+      .controlMapCard p { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; color: #334155; }
+      .controlMapCard .limit { color: #64748b; }
+      .toolMap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+      .toolMapCard { border: 1px solid #e6ebf1; border-radius: 10px; padding: 14px 16px; page-break-inside: avoid; }
+      .toolMapCard .toolGroup { display: block; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #64748b; font-weight: 700; margin-bottom: 4px; }
+      .toolMapCard strong { font-size: 14px; }
+      .toolMapCard em { display: block; margin-top: 4px; color: #64748b; font-size: 11.5px; font-style: normal; }
+      .toolMapCard p { margin: 8px 0 0; font-size: 12.5px; line-height: 1.45; color: #334155; }
+      .importSummary { border: 1px solid #e6ebf1; border-radius: 10px; overflow: hidden; }
+      .importSummaryRow { display: grid; grid-template-columns: 150px 1fr 90px; gap: 12px; border-top: 1px solid #eef2f6; padding: 10px 14px; font-size: 12.5px; }
+      .importSummaryRow:first-child { border-top: 0; background: #f8fafc; color: #64748b; font-size: 10px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
+      .importSummaryRow strong { font-size: 12.5px; }
       .card { border: 1px solid #e6ebf1; border-radius: 10px; overflow: hidden; margin-bottom: 16px; page-break-inside: avoid; }
       .cardHead { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 11px 18px; color: #fff; font-weight: 700; font-size: 13.5px; }
       .cardHead .sevTag { background: rgba(255,255,255,0.22); border-radius: 5px; padding: 2px 9px; font-size: 11px; text-transform: uppercase; }
@@ -1758,7 +2296,7 @@ function renderHtmlReport(
         <div class="coverTarget">
           <div class="eyebrow" style="margin-bottom:6px">Target</div>
           <div class="t">${escapeHtml(report.target)}</div>
-          <div class="riskPill">RISK: ${riskLabel}</div>
+          <div class="riskPill">RISK: ${riskLabel} / ${riskSnapshot.score}</div>
         </div>
       </div>
 
@@ -1773,7 +2311,42 @@ function renderHtmlReport(
           <div><div class="k">Engine</div><div class="v" style="text-transform:capitalize">${escapeHtml(report.options.engine === "zap" ? "ZAP" : "Chaos")}</div></div>
           <div><div class="k">Completed</div><div class="v" style="font-size:12px">${fmtDate(report.finishedAt)}</div></div>
         </div>
+        <div class="riskInsight">
+          <div><strong>Risk summary</strong><span>${escapeHtml(riskSnapshot.summary)}</span></div>
+          <div><strong>Evidence ready</strong><span>${riskSnapshot.evidenceReady}/${total}</span></div>
+          <div><strong>Affected URLs</strong><span>${riskSnapshot.affectedUrls}</span></div>
+        </div>
+        <div class="nextActions">
+          ${riskSnapshot.nextActions.map((action) => `<span>${escapeHtml(action)}</span>`).join("")}
+        </div>
       </div>
+      <div class="section">
+        <div class="h">Assessment Standard</div>
+        <div class="standardReport">
+          <div class="standardReportHead">
+            <div>
+              <span>Standard</span>
+              <strong>${escapeHtml(standardChecklist.standard.label)}</strong>
+              <p>${escapeHtml(standardChecklist.standard.summary)}</p>
+            </div>
+            <div class="standardDecision">
+              <span>Gate</span>
+              <strong>${escapeHtml(standardChecklist.decisionLabel)}</strong>
+              <p>${standardChecklist.passed}/${standardChecklist.total} checks met</p>
+            </div>
+          </div>
+          <div class="standardReportChecks">
+            ${standardChecklist.checks.map((check) => `
+              <div class="${check.status}">
+                <span>${escapeHtml(check.status)}</span>
+                <strong>${escapeHtml(check.label)}</strong>
+              </div>`).join("")}
+          </div>
+        </div>
+      </div>
+      ${controlMapSection}
+      ${externalToolsSection}
+      ${importedEvidenceSection}
       ${scopeSection}
       <div class="section">
         <div class="h">Findings Detail</div>
@@ -1799,12 +2372,23 @@ function renderHtmlReport(
 </html>`;
 }
 
-function renderMarkdownReport(report: ScanReport, scan: StoredScanReport | null = null) {
+function renderMarkdownReport(
+  report: ScanReport,
+  scan: StoredScanReport | null = null,
+  standardId: AssessmentStandardId = "client_acceptance",
+  hasAuthMaterial = false,
+  externalEvidenceSources: ExternalEvidenceSummary[] = []
+) {
+  const riskSnapshot = buildRiskSnapshot(report.findings, report.pages);
+  const standardChecklist = buildStandardChecklist(standardId, report, scan, { hasAuthMaterial });
+  const externalTools = toolEvidenceForStandard(standardChecklist.standard.id);
   const lines = [
     "# Chaos Security Assessment Report",
     "",
     `**Target:** \`${report.target}\``,
     `**Engine:** \`${report.options.engine ?? "rulescan"}\``,
+    `**Risk Score:** ${riskSnapshot.score}/100 (${riskSnapshot.label})`,
+    `**Risk Summary:** ${riskSnapshot.summary}`,
     ...(report.options.activeChecks || report.options.engine === "zap"
       ? ["**Assessment note:** Active findings are automated scanner results and should be validated before final risk acceptance."]
       : []),
@@ -1821,6 +2405,59 @@ function renderMarkdownReport(report: ScanReport, scan: StoredScanReport | null 
     ...(scan?.scopeHosts?.length ? [`- **Scope Hosts:** ${scan.scopeHosts.join(", ")}`] : []),
     `- **Authorization:** ${scan ? (scan.authorized ? "Confirmed authorized scope" : "Not marked authorized") : "n/a"}`,
     `- **Methodology:** ${report.options.activeChecks ? "Active + passive" : "Passive-only"} automated scan, ${report.options.engine === "zap" ? "OWASP ZAP" : "Chaos/rulescan"} engine, up to ${report.options.maxPages} pages crawled.`,
+    "",
+    "## Assessment Standard",
+    "",
+    `- **Standard:** ${standardChecklist.standard.label}`,
+    `- **Gate:** ${standardChecklist.decisionLabel}`,
+    `- **Checks Met:** ${standardChecklist.passed}/${standardChecklist.total}`,
+    "",
+    ...standardChecklist.checks.map((check) => `- **${check.status.toUpperCase()}** ${check.label}: ${check.detail}`),
+    "",
+    ...(standardChecklist.standard.evidenceControls?.length
+      ? [
+          "## Control Evidence Map",
+          "",
+          ...standardChecklist.standard.evidenceControls.flatMap((control) => [
+            `### ${control.id} ${control.label}`,
+            "",
+            `- **Evidence produced:** ${control.evidence}`,
+            `- **Limit:** ${control.limitation}`,
+            ""
+          ])
+        ]
+      : []),
+    ...(externalTools.length
+      ? [
+          "## External Evidence Sources",
+          "",
+          ...externalTools.flatMap((tool) => [
+            `### ${tool.name}`,
+            "",
+            `- **Group:** ${tool.group}`,
+            `- **Mode:** ${automationLabel(tool.automation)}`,
+            `- **Risk:** ${externalToolRiskLabel(tool.risk)}`,
+            `- **Evidence:** ${tool.evidence.join(", ")}`,
+            `- **Guardrail:** ${tool.guardrail}`,
+            ""
+          ])
+        ]
+      : []),
+    ...(externalEvidenceSources.length
+      ? [
+          "## Imported Evidence Summary",
+          "",
+          "| Tool | File | Submitted | Inserted | Warnings |",
+          "| --- | --- | ---: | ---: | ---: |",
+          ...externalEvidenceSources.map((item) =>
+            `| ${item.toolName} | ${item.fileName} | ${item.submittedFindingCount} | ${item.insertedFindingCount} | ${item.warningCount} |`
+          ),
+          ""
+        ]
+      : []),
+    "## Priority Actions",
+    "",
+    ...riskSnapshot.nextActions.map((action) => `- ${action}`),
     "",
     "## Findings",
     ""
@@ -1839,10 +2476,12 @@ function renderMarkdownReport(report: ScanReport, scan: StoredScanReport | null 
     if (cweFor(finding.id)) lines.push(`- **CWE:** ${cweFor(finding.id)}`);
     if (owaspFor(finding.id)) lines.push(`- **OWASP:** ${owaspFor(finding.id)}`);
     lines.push(`- **Confidence:** ${finding.confidence}`);
+    lines.push(`- **Validation:** ${validationLabel(finding)}`);
     lines.push(`- **URL:** \`${finding.url}\``);
     lines.push(`- **Location:** ${finding.parameter ?? finding.location}`);
     lines.push(`- **Evidence:** ${finding.evidence}`);
     lines.push(`- **Remediation:** ${finding.remediation}`);
+    lines.push(`- **Priority Guidance:** ${remediationPriority(finding)}`);
     if (finding.remediationNotes) lines.push(`- **Notes:** ${finding.remediationNotes}`);
     if (finding.references.length > 0) {
       lines.push("- **References:**");

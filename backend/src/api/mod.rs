@@ -14,8 +14,8 @@ pub use state::AppState;
 
 use handlers::{
     cancel_scan, create_scan_job, get_engagement_detail, get_rules, get_scan,
-    get_scan_markdown_report, health, list_engagements, list_scans, run_scan_compat,
-    update_finding_workflow,
+    get_scan_markdown_report, health, import_external_findings, list_engagements, list_scans,
+    run_scan_compat, update_finding_workflow,
 };
 use internal_auth::require_internal_token;
 
@@ -43,6 +43,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/scans/{scan_id}/findings/{finding_id}",
             patch(update_finding_workflow),
+        )
+        .route(
+            "/api/scans/{scan_id}/external-findings",
+            post(import_external_findings),
         )
         .layer(middleware::from_fn_with_state(
             state.clone(),

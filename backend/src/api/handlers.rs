@@ -16,13 +16,25 @@ use super::{
 };
 use crate::{
     db::{
-        EngagementDetail, EngagementDraft, FindingWorkflowUpdate, ScanHistoryResponse,
-        ScanRunDraft, StoredScanFinding, StoredScanReport,
+        EngagementDetail, EngagementDraft, ExternalEvidenceSourceDraft, FindingWorkflowUpdate,
+        ScanHistoryResponse, ScanRunDraft, StoredScanFinding, StoredScanReport,
     },
     error::ApiError,
     rules::RuleSet,
     scanner::{normalize_allowed_target, scan_target, ScanOptions, ScanReport, ScanRequest},
 };
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ExternalFindingsImportRequest {
+    pub tool_id: Option<String>,
+    pub tool_name: Option<String>,
+    pub file_name: Option<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    #[serde(default)]
+    pub findings: Vec<crate::scanner::ScanFinding>,
+}
 
 pub(super) async fn health(State(state): State<AppState>) -> (StatusCode, Json<HealthResponse>) {
     let (database, queue_stats, status_code, status) = match &state.db {
@@ -258,6 +270,60 @@ pub(super) async fn update_finding_workflow(
     .await?;
 
     Ok(Json(finding))
+}
+
+pub(super) async fn import_external_findings(
+    State(state): State<AppState>,
+    Path(scan_id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(request): Json<ExternalFindingsImportRequest>,
+) -> Result<Json<StoredScanReport>, ApiError> {
+    let Some(db) = &state.db else {
+        return Err(ApiError::NotFound("scan history is disabled".to_string()));
+    };
+    if request.findings.is_empty() {
+        return Err(ApiError::BadRequest(
+            "external findings import requires at least one finding".to_string(),
+        ));
+    }
+    if request.findings.len() > 250 {
+        return Err(ApiError::BadRequest(
+            "external findings import is capped at 250 findings per request".to_string(),
+        ));
+    }
+    load_stored_scan(&state, scan_id).await?;
+
+    let actor = actor_from_headers(&headers);
+    let outcome = db
+        .append_scan_findings(
+            scan_id,
+            &request.findings,
+            ExternalEvidenceSourceDraft {
+                tool_id: request.tool_id.as_deref(),
+                tool_name: request.tool_name.as_deref(),
+                file_name: request.file_name.as_deref(),
+                warnings: &request.warnings,
+                created_by: actor.as_deref(),
+            },
+        )
+        .await?;
+    db.record_audit_event(
+        Some(scan_id),
+        actor.as_deref(),
+        "scan.external_findings_imported",
+        serde_json::json!({
+            "toolId": request.tool_id,
+            "toolName": request.tool_name,
+            "fileName": request.file_name,
+            "submittedFindings": request.findings.len(),
+            "insertedFindings": outcome.inserted_findings,
+            "warningCount": request.warnings.len(),
+            "sourceId": outcome.source_id,
+        }),
+    )
+    .await?;
+
+    Ok(Json(load_stored_scan(&state, scan_id).await?))
 }
 
 pub(super) async fn get_scan_markdown_report(
@@ -632,6 +698,24 @@ fn render_markdown_report(report: &StoredScanReport) -> String {
     ));
     output.push_str(&format!("**Pages crawled:** {}\n\n", report.pages.len()));
     output.push_str(&format!("**Findings:** {}\n\n", report.findings.len()));
+
+    if !report.external_evidence_sources.is_empty() {
+        output.push_str("## Imported Evidence Sources\n\n");
+        output.push_str("| Tool | File | Submitted | Inserted | Warnings | Imported At |\n");
+        output.push_str("| --- | --- | ---: | ---: | ---: | --- |\n");
+        for source in &report.external_evidence_sources {
+            output.push_str(&format!(
+                "| {} | {} | {} | {} | {} | {} |\n",
+                source.tool_name,
+                source.file_name.as_deref().unwrap_or("n/a"),
+                source.submitted_finding_count,
+                source.inserted_finding_count,
+                source.warning_count,
+                source.created_at
+            ));
+        }
+        output.push('\n');
+    }
 
     output.push_str("## Severity Summary\n\n");
     for severity in ["critical", "high", "medium", "low", "info"] {

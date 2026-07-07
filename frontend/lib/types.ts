@@ -97,6 +97,7 @@ export type StoredScanReport = {
   };
   pages: ScannedPage[];
   findings: ScanFinding[];
+  externalEvidenceSources?: ExternalEvidenceSource[];
   progressPercent?: number;
   progressPhase?: string;
   pagesSeen?: number;
@@ -110,6 +111,19 @@ export type StoredScanReport = {
   queuedAt?: string | null;
   createdAt: string;
   updatedAt?: string;
+};
+
+export type ExternalEvidenceSource = {
+  id: string;
+  toolId: string;
+  toolName: string;
+  fileName?: string | null;
+  submittedFindingCount: number;
+  insertedFindingCount: number;
+  warningCount: number;
+  warnings: string[];
+  createdBy?: string | null;
+  createdAt: string;
 };
 
 export type ScanProgressLog = {
