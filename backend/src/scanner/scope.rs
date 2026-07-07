@@ -1,6 +1,7 @@
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 use anyhow::{bail, Context, Result};
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use url::Url;
 
 use crate::config::AppConfig;
@@ -47,8 +48,62 @@ impl ScopePolicy {
         Ok(())
     }
 
+    // Literal-hostname/IP fast check plus the redirect-chain length limit.
+    // This alone does not stop DNS rebinding (a hostname that resolves to a
+    // private IP at connect time): that is enforced at the socket layer by
+    // `ScopedResolver`, which every scan HTTP client is built with.
     pub fn should_follow_redirect(&self, url: &Url, previous_redirects: usize) -> bool {
         previous_redirects < 5 && (self.allow_private_targets || !is_blocked_target_url(url))
+    }
+
+    /// A `reqwest` DNS resolver that rejects any hostname (initial request or
+    /// redirect hop) whose resolved addresses are all private/loopback/
+    /// link-local/multicast, closing the DNS-rebinding gap that a
+    /// hostname-string check alone cannot catch.
+    pub fn resolver(&self) -> ScopedResolver {
+        ScopedResolver::new(self.allow_private_targets)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ScopedResolver {
+    allow_private_targets: bool,
+}
+
+impl ScopedResolver {
+    pub fn new(allow_private_targets: bool) -> Self {
+        Self {
+            allow_private_targets,
+        }
+    }
+}
+
+impl Resolve for ScopedResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let allow_private_targets = self.allow_private_targets;
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let resolved: Vec<SocketAddr> =
+                tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+
+            if allow_private_targets {
+                return Ok(Box::new(resolved.into_iter()) as Addrs);
+            }
+
+            let safe: Vec<SocketAddr> = resolved
+                .into_iter()
+                .filter(|addr| !is_blocked_ip(addr.ip()))
+                .collect();
+
+            if safe.is_empty() {
+                return Err(format!(
+                    "host {host} resolves only to private, loopback, link-local, multicast, or otherwise unsafe addresses"
+                )
+                .into());
+            }
+
+            Ok(Box::new(safe.into_iter()) as Addrs)
+        })
     }
 }
 
@@ -193,5 +248,27 @@ mod tests {
         assert!(!public_policy.should_follow_redirect(&public_url, 5));
         assert!(!public_policy.should_follow_redirect(&private_url, 0));
         assert!(lab_policy.should_follow_redirect(&private_url, 0));
+    }
+
+    // Guards against DNS rebinding: a hostname that only resolves to
+    // loopback/private addresses must fail resolution at the socket layer,
+    // not just the literal-hostname check in `should_follow_redirect`.
+    #[tokio::test]
+    async fn scoped_resolver_rejects_hosts_that_resolve_to_blocked_addresses() {
+        let blocked = ScopedResolver::new(false)
+            .resolve("localhost".parse::<Name>().unwrap())
+            .await;
+        assert!(
+            blocked.is_err(),
+            "localhost should not resolve under a non-lab policy"
+        );
+
+        let allowed = ScopedResolver::new(true)
+            .resolve("localhost".parse::<Name>().unwrap())
+            .await;
+        assert!(
+            allowed.is_ok(),
+            "localhost should resolve when private targets are explicitly allowed"
+        );
     }
 }

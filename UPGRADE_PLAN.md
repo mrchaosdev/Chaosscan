@@ -195,8 +195,8 @@ Next:
 
 - ~~add GitHub Actions CI~~ — done (`.github/workflows/ci.yml`); now runs `cargo clippy --all-targets -D warnings` and `cargo test` for backend/worker in addition to check/lint/build
 - ~~add Docker smoke test script~~ — done, `scripts/smoke-test.sh` (`docker compose up --build`, waits on backend/frontend health, submits a real passive scan, polls for completion, tears down)
-- ~~add `cargo test` suites as tests appear~~ — 15 unit tests exist now (crypto, scope, evidence); still thin relative to rule count
-- remove generated artifacts from git status before first clean release branch
+- ~~add `cargo test` suites as tests appear~~ — 30 unit tests now (crypto, scope, evidence, passive sensitive-data, cross-account access); still thin relative to rule count
+- ~~remove generated artifacts from git status before first clean release branch~~ — already true; verified 2026-07-07 with `git status --ignored`, `.gitignore` already covers `node_modules/`, `.next/`, `target/`, `.env`, generated reports
 
 Definition of done:
 
@@ -211,19 +211,18 @@ Tasks:
 
 - ~~extract `scanner/scope.rs`~~ — done
 - ~~create `ScopePolicy`~~ — done
-- enforce scope on redirects and active probes
-- add URL canonicalization: remove fragments, normalize path, stable query ordering where safe
-- add crawl depth limit
-- add per-host request budget and rate limit
-- add global request budget per scan
+- ~~enforce scope on redirects and active probes~~ — mostly already true (redirect policy + active-probe clients share one client built with `ScopePolicy::should_follow_redirect`), but that was a literal hostname/IP string check only. **2026-07-07**: closed the real gap — a hostname that resolves to a private/loopback/link-local/multicast address only at connect time (DNS rebinding) previously slipped past the string check on both the initial request and every redirect hop. Added `ScopedResolver` (`backend/src/scanner/scope.rs`, implements `reqwest::dns::Resolve`) which resolves via `tokio::net::lookup_host` and rejects any hostname whose *resolved* addresses are all blocked; wired into both the primary and secondary-account `reqwest::Client::builder()` via `.dns_resolver(...)` in `scanner.rs`. Covers every outbound connection those clients make (initial fetch, crawl, active probes, redirects), not just the redirect hop. Unit test: `scoped_resolver_rejects_hosts_that_resolve_to_blocked_addresses`.
+- ~~add URL canonicalization: remove fragments, normalize path, stable query ordering where safe~~ — done 2026-07-07. `normalize_url()` in `backend/src/scanner/crawler.rs` now strips fragments, collapses duplicate path slashes (a common artifact of naive relative-link joining), and sorts query parameters into a stable order — deliberately does *not* collapse trailing-slash variants (`/foo` vs `/foo/`), since those can legitimately be different resources and a security scan shouldn't silently skip one. Every discovery path that used to do its own ad hoc `set_fragment(None)` (sitemap locations, API schema URLs, same-origin links, embedded routes, JS asset keys, form action keys) now routes through this one function, so `visited`/`seen_assets`/`form_actions_seen`/`dedupe_urls` all dedupe on the same canonical form. Unit tests in `crawler.rs::normalize_url_tests`.
+- ~~add crawl depth limit~~ — done 2026-07-07. `RULESCAN_MAX_CRAWL_DEPTH` (default 12; `backend/src/config.rs`, wired through `compose.yaml`/`.env.example`). Crawl queue in `scanner.rs` is now `VecDeque<(Url, usize)>`; seed URLs are depth 0, each followed link is `depth + 1`, links are only queued while `depth < config.max_crawl_depth`.
+- ~~add per-host request budget and rate limit~~ / ~~add global request budget per scan~~ — done 2026-07-07 for the crawl/discovery phase (not active checks, which have a separate, larger probe surface). New `backend/src/scanner/budget.rs::RequestBudget` tracks a global count plus a per-host count and is consulted before every outbound crawl-phase request: page fetches (including the internal retry-on-429/5xx attempt, which previously wasn't counted against anything), robots.txt, each sitemap fetch, each OpenAPI/Swagger schema probe, and each JS asset fetch. Limit is derived per scan from `options.max_pages` (`max_pages * 6 + 32`, not a new global env var) so it scales with what the customer actually requested instead of a fixed server-wide constant. No rate-limiting/backoff beyond the existing two-attempt 429/5xx retry — a real rate limiter (delay/jitter between requests) is still open if a target proves sensitive to burst rate rather than just total volume. Unit tests in `budget.rs::tests`.
 - ~~move evidence helpers into `scanner/evidence.rs`~~ — done
 - ~~move login flow into `scanner/auth.rs`~~ — done
 
 Definition of done:
 
-- No request bypasses scope policy.
-- Same target does not explode into duplicate URL variants.
-- Active probes respect scan budgets.
+- No request bypasses scope policy. — redirects/active probes now also validated at the DNS layer, not just literal hostname; crawl-phase requests are now also bounded by an explicit per-scan request budget, not just the page cap.
+- Same target does not explode into duplicate URL variants. — done for the crawl phase via `normalize_url()`; trailing-slash variants are intentionally still treated as distinct (see above).
+- Active probes respect scan budgets. — still share the global page cap only; the new `RequestBudget` covers crawl/discovery, not the active-checks phase.
 
 ### Phase 2: Database Migration Cleanup - High Priority — Done (reconciliation part)
 
@@ -456,7 +455,7 @@ Before calling Chaos "client-ready":
 
 1. ~~Reconcile SQL migrations with runtime schema changes.~~ — done, see Phase 2.
 2. ~~Extract `ScopePolicy` and route all outbound URLs through it.~~ — done
-3. ~~Add unit tests for target safety, scope matching, redaction~~ — done (scope.rs, evidence.rs); login config validation still open.
+3. ~~Add unit tests for target safety, scope matching, redaction~~ — done (scope.rs, evidence.rs). Login config validation itself was already implemented in `auth.rs` (non-empty fields, GET/POST-only method, same-origin `loginUrl`/`successUrl`) — it just had no dedicated test fixtures; still open as a test-coverage gap, not a missing-feature gap.
 4. ~~Move evidence formatting/redaction into `scanner/evidence.rs`.~~ — done
 5. ~~Add credential encryption design and migration draft.~~ — done (AES-256-GCM at rest; `credential_profiles` table/rotation/retention still open)
 6. Add Jobs/Targets naming cleanup in UI.

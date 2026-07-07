@@ -7,6 +7,13 @@ pub struct AppConfig {
     pub redis_url: Option<String>,
     pub rules_path: String,
     pub max_pages_cap: usize,
+    /// Maximum link-following depth from a scan's seed URLs. Seeds
+    /// (the target itself plus sitemap/robots-discovered entry points) are
+    /// depth 0; each followed link increments depth by one. This bounds
+    /// crawl breadth independently of `max_pages_cap` so a site with deep
+    /// paginated/calendar-style link chains can't consume the whole page
+    /// budget on one narrow branch.
+    pub max_crawl_depth: usize,
     pub timeout_secs: u64,
     pub max_body_bytes: usize,
     pub inline_scan_wait_secs: u64,
@@ -43,6 +50,7 @@ impl AppConfig {
             rules_path: env::var("RULESCAN_RULES_PATH")
                 .unwrap_or_else(|_| "rules/baseline.json".to_string()),
             max_pages_cap: env_usize("RULESCAN_MAX_PAGES_CAP", 500),
+            max_crawl_depth: env_usize("RULESCAN_MAX_CRAWL_DEPTH", 12),
             timeout_secs: env_u64("RULESCAN_TIMEOUT_SECS", 12),
             max_body_bytes: env_usize("RULESCAN_MAX_BODY_BYTES", 2_097_152),
             inline_scan_wait_secs: env_u64("RULESCAN_INLINE_SCAN_WAIT_SECS", 20),

@@ -3,6 +3,7 @@
 import {
   Activity,
   AlertTriangle,
+  Briefcase,
   CheckCircle2,
   Clock3,
   Database,
@@ -24,6 +25,7 @@ import {
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { NavRail } from "@/components/NavRail";
 import { Pagination } from "@/components/Pagination";
+import { Select } from "@/components/Select";
 import {
   buildRiskSnapshot,
   remediationPriority,
@@ -66,8 +68,6 @@ import type {
 type ScanState = "idle" | "running" | "canceling" | "canceled" | "done" | "error";
 
 const FINDINGS_PAGE_SIZE = 25;
-type ScanProfile = "passive" | "quick" | "full" | "zap" | "custom";
-type ProfileOption = Exclude<ScanProfile, "custom">;
 type SeverityFilter = "all" | "critical" | "high" | "medium" | "low" | "info";
 type SortMode = "severity" | "title" | "confidence" | "location";
 type InspectorTab = "evidence" | "remediation" | "references" | "raw";
@@ -86,13 +86,6 @@ const severityOrder: Record<string, number> = {
   critical: 5, high: 4, medium: 3, low: 2, info: 1
 };
 
-const scanProfiles: Record<ProfileOption, { label: string; maxPages: number; activeChecks: boolean; engine: string }> = {
-  passive: { label: "Passive",  maxPages: 20,  activeChecks: false, engine: "rulescan" },
-  quick:   { label: "Standard", maxPages: 50,  activeChecks: false, engine: "rulescan" },
-  full:    { label: "Active",   maxPages: 25,  activeChecks: true,  engine: "rulescan" },
-  zap:     { label: "ZAP",      maxPages: 150, activeChecks: true,  engine: "zap" }
-};
-
 const defaultReport: ScanReport = {
   target: "", startedAt: "", finishedAt: "",
   options: { maxPages: 10, activeChecks: false, engine: "rulescan" },
@@ -105,7 +98,6 @@ export default function Home() {
       ? ""
       : new URLSearchParams(window.location.search).get("target") ?? ""
   );
-  const [scanProfile, setScanProfile] = useState<ScanProfile>("custom");
   const [assessmentStandard, setAssessmentStandard] = useState<AssessmentStandardId>("client_acceptance");
   const [maxPages, setMaxPages]       = useState(getAssessmentStandard("client_acceptance").defaults.maxPages);
   const [activeChecks, setActiveChecks] = useState(getAssessmentStandard("client_acceptance").defaults.activeChecks);
@@ -146,6 +138,12 @@ export default function Home() {
       : new URLSearchParams(window.location.search).get("engagementId") ?? ""
   );
   const [existingEngagements, setExistingEngagements] = useState<EngagementSummary[]>([]);
+  // Collapsed by default so a quick scan doesn't front-load six compliance
+  // fields; starts expanded if a job was already picked (e.g. arriving via
+  // the Jobs page "Run new scan" link, which prefills these via ?query params).
+  const [jobExpanded, setJobExpanded] = useState(() =>
+    Boolean(engagementId || customerName || engagementName || authorizedBy || scopeHostsText || scopeNotes)
+  );
   const [status, setStatus]             = useState<ScanState>("idle");
   const [canceling, setCanceling]       = useState(false);
   const [message, setMessage]         = useState("Ready");
@@ -261,6 +259,19 @@ export default function Home() {
     [assessmentStandard]
   );
   const parsedScopeHosts = useMemo(() => parseScopeHosts(scopeHostsText), [scopeHostsText]);
+  // Most standards require job/scope fields that are empty on a fresh page
+  // load, so forcing the panel open whenever they're unmet would keep it
+  // permanently expanded for the common case - defeating the point of
+  // making it collapsible. Instead this only flags the (still collapsed by
+  // default) toggle button; the existing standardIssue banner above already
+  // states the specific missing field, and submission is still blocked
+  // by the same preflight check regardless of panel visibility.
+  const jobFieldsRequired = useMemo(
+    () =>
+      (selectedStandard.requirements.authorizedBy && authorizedBy.trim().length === 0) ||
+      (selectedStandard.requirements.scopeHosts && parsedScopeHosts.length === 0),
+    [authorizedBy, parsedScopeHosts, selectedStandard]
+  );
   const hasAuthMaterial = useMemo(
     () => hasConfiguredAuthMaterial({
       customHeadersText,
@@ -321,17 +332,9 @@ export default function Home() {
     return set.size;
   }, [ruleList]);
 
-  function applyProfile(profile: ProfileOption) {
-    setScanProfile(profile);
-    setMaxPages(scanProfiles[profile].maxPages);
-    setActiveChecks(scanProfiles[profile].activeChecks);
-    setScanEngine(scanProfiles[profile].engine);
-  }
-
   function applyAssessmentStandard(standardId: AssessmentStandardId) {
     const standard = getAssessmentStandard(standardId);
     setAssessmentStandard(standardId);
-    setScanProfile("custom");
     setMaxPages(standard.defaults.maxPages);
     setActiveChecks(standard.defaults.activeChecks);
     setScanEngine(standard.defaults.engine);
@@ -413,7 +416,10 @@ export default function Home() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           target,
-          profile: scanProfile,
+          // maxPages/activeChecks/engine below are always explicit, so this
+          // just needs to be a value the backend's scan_profile_defaults()
+          // recognizes without imposing its own defaults over them.
+          profile: "custom",
           maxPages,
           activeChecks,
           engine: scanEngine,
@@ -683,35 +689,18 @@ export default function Home() {
           </div>
 
           <form className="scanCommand" onSubmit={submitScan}>
-            <div className="profileSwitch" aria-label="Scan profile">
-              {(Object.keys(scanProfiles) as ProfileOption[]).map((profile) => (
-                <button
-                  className={scanProfile === profile ? "active" : ""}
-                  key={profile}
-                  onClick={() => applyProfile(profile)}
-                  type="button"
-                >
-                  <strong>{scanProfiles[profile].label}</strong>
-                  <small>
-                    {scanProfiles[profile].maxPages} URLs
-                    {scanProfiles[profile].activeChecks ? " · active" : " · passive"}
-                  </small>
-                </button>
-              ))}
-              {scanProfile === "custom" && <span className="customProfilePill">Custom</span>}
-            </div>
-
             <div className="standardRail">
               <label className="standardSelect">
                 <span>Testing Standard</span>
-                <select
+                <Select
+                  ariaLabel="Testing Standard"
                   value={assessmentStandard}
-                  onChange={(e) => applyAssessmentStandard(e.target.value as AssessmentStandardId)}
-                >
-                  {ASSESSMENT_STANDARDS.map((standard) => (
-                    <option key={standard.id} value={standard.id}>{standard.label}</option>
-                  ))}
-                </select>
+                  onChange={(v) => applyAssessmentStandard(v as AssessmentStandardId)}
+                  options={ASSESSMENT_STANDARDS.map((standard) => ({
+                    value: standard.id,
+                    label: standard.label
+                  }))}
+                />
               </label>
               <div className="standardSynopsis">
                 <strong>{selectedStandard.shortLabel}</strong>
@@ -742,26 +731,28 @@ export default function Home() {
                 min={1}
                 max={500}
                 value={maxPages}
-                onChange={(e) => { setMaxPages(Number(e.target.value)); setScanProfile("custom"); }}
+                onChange={(e) => setMaxPages(Number(e.target.value))}
               />
             </label>
 
             <label className="engineField">
               <span>Engine</span>
-              <select
+              <Select
+                ariaLabel="Engine"
                 value={scanEngine}
-                onChange={(e) => { setScanEngine(e.target.value); setScanProfile("custom"); }}
-              >
-                <option value="rulescan">Chaos</option>
-                <option value="zap">ZAP</option>
-              </select>
+                onChange={(v) => setScanEngine(v)}
+                options={[
+                  { value: "rulescan", label: "Chaos" },
+                  { value: "zap", label: "ZAP" }
+                ]}
+              />
             </label>
 
             <label className="checkField">
               <input
                 type="checkbox"
                 checked={activeChecks}
-                onChange={(e) => { setActiveChecks(e.target.checked); setScanProfile("custom"); }}
+                onChange={(e) => setActiveChecks(e.target.checked)}
               />
               <span>Active</span>
             </label>
@@ -777,12 +768,28 @@ export default function Home() {
 
             <button
               type="button"
-              className={`authToggle ${authExpanded ? "active" : ""}`}
+              className={`authToggle iconOnly ${authExpanded ? "active" : ""}`}
               onClick={() => setAuthExpanded((v) => !v)}
               title="Custom authentication headers"
+              aria-label="Custom authentication headers"
             >
-              <KeyRound size={14} aria-hidden="true" />
-              Auth
+              <KeyRound size={15} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              className={`authToggle iconOnly ${jobExpanded ? "active" : ""} ${
+                !jobExpanded && jobFieldsRequired ? "needsAttention" : ""
+              }`}
+              onClick={() => setJobExpanded((v) => !v)}
+              aria-label="Job, customer, and compliance scope fields"
+              title={
+                jobFieldsRequired
+                  ? "Job, customer, and compliance scope fields (required by the selected standard)"
+                  : "Job, customer, and compliance scope fields"
+              }
+            >
+              <Briefcase size={15} aria-hidden="true" />
             </button>
 
             <div className="actionButtons">
@@ -856,10 +863,15 @@ export default function Home() {
                     </label>
                     <label>
                       <span>Method</span>
-                      <select value={loginMethod} onChange={(e) => setLoginMethod(e.target.value === "GET" ? "GET" : "POST")}>
-                        <option value="POST">POST</option>
-                        <option value="GET">GET</option>
-                      </select>
+                      <Select
+                        ariaLabel="Login method"
+                        value={loginMethod}
+                        onChange={(v) => setLoginMethod(v)}
+                        options={[
+                          { value: "POST", label: "POST" },
+                          { value: "GET", label: "GET" }
+                        ]}
+                      />
                     </label>
                     <label>
                       <span>User Field</span>
@@ -934,72 +946,82 @@ export default function Home() {
               </div>
             )}
 
-            <div className="engagementPanel">
-              <label className="wide">
-                <span>Existing job</span>
-                <select
-                  value={engagementId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setEngagementId(id);
-                    const picked = existingEngagements.find((eng) => eng.id === id);
-                    if (picked) {
-                      setCustomerName(picked.customerName);
-                      setEngagementName(picked.engagementName);
-                      setScopeHostsText(picked.scopeHosts.join(", "));
-                      if (picked.authorizedBy) setAuthorizedBy(picked.authorizedBy);
-                    }
-                  }}
-                >
-                  <option value="">New job</option>
-                  {existingEngagements.map((eng) => (
-                    <option key={eng.id} value={eng.id}>
-                      {eng.customerName} — {eng.engagementName} ({eng.scanCount} scan{eng.scanCount === 1 ? "" : "s"})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span>Customer</span>
-                <input
-                  value={customerName}
-                  onChange={(e) => { setCustomerName(e.target.value); setEngagementId(""); }}
-                  placeholder="Acme Corp"
-                />
-              </label>
-              <label>
-                <span>Engagement</span>
-                <input
-                  value={engagementName}
-                  onChange={(e) => { setEngagementName(e.target.value); setEngagementId(""); }}
-                  placeholder="External web assessment"
-                />
-              </label>
-              <label>
-                <span>Authorized By</span>
-                <input
-                  value={authorizedBy}
-                  onChange={(e) => setAuthorizedBy(e.target.value)}
-                  placeholder="name / ticket / email"
-                />
-              </label>
-              <label>
-                <span>Scope Hosts</span>
-                <input
-                  value={scopeHostsText}
-                  onChange={(e) => setScopeHostsText(e.target.value)}
-                  placeholder="example.com, *.example.com"
-                />
-              </label>
-              <label className="wide">
-                <span>Scope Notes</span>
-                <input
-                  value={scopeNotes}
-                  onChange={(e) => setScopeNotes(e.target.value)}
-                  placeholder="contract, ticket, time window, exclusions"
-                />
-              </label>
-            </div>
+            {jobExpanded && (
+              <div className="authPanel jobPanel">
+                <div className="authPanelLabel">
+                  <Briefcase size={13} aria-hidden="true" />
+                  <span>Job &amp; Compliance</span>
+                </div>
+                <div className="engagementPanel">
+                  <label className="wide">
+                    <span>Existing job</span>
+                    <Select
+                      ariaLabel="Existing job"
+                      value={engagementId}
+                      onChange={(id) => {
+                        setEngagementId(id);
+                        const picked = existingEngagements.find((eng) => eng.id === id);
+                        if (picked) {
+                          setCustomerName(picked.customerName);
+                          setEngagementName(picked.engagementName);
+                          setScopeHostsText(picked.scopeHosts.join(", "));
+                          if (picked.authorizedBy) setAuthorizedBy(picked.authorizedBy);
+                        }
+                      }}
+                      options={[
+                        { value: "", label: "New job" },
+                        ...existingEngagements.map((eng) => ({
+                          value: eng.id,
+                          label: `${eng.customerName} — ${eng.engagementName} (${eng.scanCount} scan${
+                            eng.scanCount === 1 ? "" : "s"
+                          })`
+                        }))
+                      ]}
+                    />
+                  </label>
+                  <label>
+                    <span>Customer</span>
+                    <input
+                      value={customerName}
+                      onChange={(e) => { setCustomerName(e.target.value); setEngagementId(""); }}
+                      placeholder="Acme Corp"
+                    />
+                  </label>
+                  <label>
+                    <span>Engagement</span>
+                    <input
+                      value={engagementName}
+                      onChange={(e) => { setEngagementName(e.target.value); setEngagementId(""); }}
+                      placeholder="External web assessment"
+                    />
+                  </label>
+                  <label>
+                    <span>Authorized By</span>
+                    <input
+                      value={authorizedBy}
+                      onChange={(e) => setAuthorizedBy(e.target.value)}
+                      placeholder="name / ticket / email"
+                    />
+                  </label>
+                  <label>
+                    <span>Scope Hosts</span>
+                    <input
+                      value={scopeHostsText}
+                      onChange={(e) => setScopeHostsText(e.target.value)}
+                      placeholder="example.com, *.example.com"
+                    />
+                  </label>
+                  <label className="wide">
+                    <span>Scope Notes</span>
+                    <input
+                      value={scopeNotes}
+                      onChange={(e) => setScopeNotes(e.target.value)}
+                      placeholder="contract, ticket, time window, exclusions"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
           </form>
         </header>
 
@@ -1080,6 +1102,10 @@ export default function Home() {
             <span>External Evidence Sources</span>
             <strong>{externalToolEvidence.length} tools mapped</strong>
             <p>Use these as import/manual evidence sources for the selected standard. Restricted tools stay operator-controlled.</p>
+            <p className="toolEvidenceDisclaimer">
+              Tool names are shown for interoperability only (e.g. import format support) - they are trademarks of
+              their respective owners, and Chaos is not affiliated with or endorsed by them.
+            </p>
           </div>
           <div className="toolEvidenceGrid">
             {externalToolEvidence.slice(0, 8).map((tool) => (
@@ -2136,6 +2162,8 @@ function renderHtmlReport(
   const externalToolsSection = externalTools.length ? `
       <div class="section">
         <div class="h">External Evidence Sources</div>
+        <p class="toolMapDisclaimer">Tool names are shown for interoperability only (e.g. import format support) -
+          they are trademarks of their respective owners, and Chaos is not affiliated with or endorsed by them.</p>
         <div class="toolMap">
           ${externalTools.map((tool) => `
             <div class="toolMapCard">
@@ -2253,6 +2281,7 @@ function renderHtmlReport(
       .controlMapCard strong { font-size: 13.5px; }
       .controlMapCard p { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; color: #334155; }
       .controlMapCard .limit { color: #64748b; }
+      .toolMapDisclaimer { margin: 0 0 10px; color: #94a3b8; font-size: 11px; font-style: italic; }
       .toolMap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
       .toolMapCard { border: 1px solid #e6ebf1; border-radius: 10px; padding: 14px 16px; page-break-inside: avoid; }
       .toolMapCard .toolGroup { display: block; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #64748b; font-weight: 700; margin-bottom: 4px; }
@@ -2430,6 +2459,9 @@ function renderMarkdownReport(
     ...(externalTools.length
       ? [
           "## External Evidence Sources",
+          "",
+          "*Tool names are shown for interoperability only (e.g. import format support) - they are trademarks of " +
+            "their respective owners, and Chaos is not affiliated with or endorsed by them.*",
           "",
           ...externalTools.flatMap((tool) => [
             `### ${tool.name}`,

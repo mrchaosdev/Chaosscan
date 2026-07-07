@@ -6,7 +6,7 @@ use scraper::{Html, Selector};
 use tokio::time::sleep;
 use url::Url;
 
-use super::scope::same_origin;
+use super::{budget::RequestBudget, scope::same_origin};
 
 #[derive(Clone, Debug)]
 pub(super) struct PageSnapshot {
@@ -40,11 +40,18 @@ pub(super) async fn fetch_page(
     client: &Client,
     url: Url,
     max_body_bytes: usize,
+    budget: &RequestBudget,
 ) -> Result<PageSnapshot> {
     let mut last_error: Option<anyhow::Error> = None;
     let response = {
         let mut selected = None;
         for attempt in 0..2 {
+            if !budget.try_reserve(&url) {
+                last_error = Some(anyhow::anyhow!(
+                    "scan crawl request budget exhausted; skipping {url}"
+                ));
+                break;
+            }
             match client.get(url.clone()).send().await {
                 Ok(response) => {
                     let status = response.status();
@@ -172,6 +179,7 @@ pub(super) async fn discover_seed_urls(
     base_url: &Url,
     include_sensitive_robot_paths: bool,
     max_body_bytes: usize,
+    budget: &RequestBudget,
 ) -> Vec<Url> {
     let mut discovered = Vec::new();
     let mut sitemap_urls = Vec::new();
@@ -179,29 +187,31 @@ pub(super) async fn discover_seed_urls(
     let mut robots_url = base_url.clone();
     robots_url.set_path("/robots.txt");
     robots_url.set_query(None);
-    if let Ok(resp) = client.get(robots_url).send().await {
-        if resp.status().is_success() {
-            if let Ok(bytes) = resp.bytes().await {
-                let cap = bytes.len().min(max_body_bytes.min(256_000));
-                let body = String::from_utf8_lossy(&bytes[..cap]);
-                for line in body.lines() {
-                    let trimmed = line.trim();
-                    let lower = trimmed.to_lowercase();
-                    if lower.starts_with("sitemap:") {
-                        let raw = trimmed.split_once(':').map(|(_, v)| v.trim()).unwrap_or("");
-                        if let Ok(url) = Url::parse(raw) {
-                            if same_origin(&url, base_url) {
-                                sitemap_urls.push(url);
+    if budget.try_reserve(&robots_url) {
+        if let Ok(resp) = client.get(robots_url).send().await {
+            if resp.status().is_success() {
+                if let Ok(bytes) = resp.bytes().await {
+                    let cap = bytes.len().min(max_body_bytes.min(256_000));
+                    let body = String::from_utf8_lossy(&bytes[..cap]);
+                    for line in body.lines() {
+                        let trimmed = line.trim();
+                        let lower = trimmed.to_lowercase();
+                        if lower.starts_with("sitemap:") {
+                            let raw = trimmed.split_once(':').map(|(_, v)| v.trim()).unwrap_or("");
+                            if let Ok(url) = Url::parse(raw) {
+                                if same_origin(&url, base_url) {
+                                    sitemap_urls.push(url);
+                                }
                             }
-                        }
-                    } else if include_sensitive_robot_paths
-                        && (lower.starts_with("allow:") || lower.starts_with("disallow:"))
-                    {
-                        let raw = trimmed.split_once(':').map(|(_, v)| v.trim()).unwrap_or("");
-                        if is_robot_path_candidate(raw) {
-                            if let Ok(url) = base_url.join(raw) {
-                                if same_origin(&url, base_url) && should_crawl_url(&url) {
-                                    discovered.push(normalize_url(url));
+                        } else if include_sensitive_robot_paths
+                            && (lower.starts_with("allow:") || lower.starts_with("disallow:"))
+                        {
+                            let raw = trimmed.split_once(':').map(|(_, v)| v.trim()).unwrap_or("");
+                            if is_robot_path_candidate(raw) {
+                                if let Ok(url) = base_url.join(raw) {
+                                    if same_origin(&url, base_url) && should_crawl_url(&url) {
+                                        discovered.push(normalize_url(url));
+                                    }
                                 }
                             }
                         }
@@ -218,6 +228,9 @@ pub(super) async fn discover_seed_urls(
     sitemap_urls.truncate(8);
 
     for sitemap_url in sitemap_urls {
+        if !budget.try_reserve(&sitemap_url) {
+            break;
+        }
         if let Ok(resp) = client.get(sitemap_url).send().await {
             if !resp.status().is_success() {
                 continue;
@@ -236,7 +249,7 @@ pub(super) async fn discover_seed_urls(
         }
     }
 
-    discovered.extend(discover_api_schema_urls(client, base_url, max_body_bytes).await);
+    discovered.extend(discover_api_schema_urls(client, base_url, max_body_bytes, budget).await);
 
     dedupe_urls(discovered)
 }
@@ -257,8 +270,8 @@ fn discover_sitemap_locations(body: &str, base_url: &Url) -> Vec<Url> {
         let Some(raw) = captures.get(1).map(|m| html_unescape(m.as_str())) else {
             continue;
         };
-        if let Ok(mut url) = Url::parse(&raw) {
-            url.set_fragment(None);
+        if let Ok(url) = Url::parse(&raw) {
+            let url = normalize_url(url);
             if same_origin(&url, base_url) && should_crawl_url(&url) {
                 urls.push(url);
             }
@@ -271,6 +284,7 @@ async fn discover_api_schema_urls(
     client: &Client,
     base_url: &Url,
     max_body_bytes: usize,
+    budget: &RequestBudget,
 ) -> Vec<Url> {
     let schema_paths = [
         "/openapi.json",
@@ -286,6 +300,9 @@ async fn discover_api_schema_urls(
         let Ok(schema_url) = base_url.join(path) else {
             continue;
         };
+        if !budget.try_reserve(&schema_url) {
+            break;
+        }
         let Ok(resp) = client.get(schema_url).send().await else {
             continue;
         };
@@ -305,8 +322,8 @@ async fn discover_api_schema_urls(
 
         for raw_path in paths.keys().take(250) {
             let candidate_path = materialize_api_path_template(raw_path);
-            if let Ok(mut url) = base_url.join(&candidate_path) {
-                url.set_fragment(None);
+            if let Ok(url) = base_url.join(&candidate_path) {
+                let url = normalize_url(url);
                 if same_origin(&url, base_url) && should_crawl_url(&url) {
                     urls.push(url);
                 }
@@ -339,10 +356,10 @@ pub(super) fn discover_same_origin_links(body: &str, page_url: &Url, base_url: &
         let Some(raw_href) = node.value().attr("href") else {
             continue;
         };
-        let Ok(mut href) = page_url.join(raw_href) else {
+        let Ok(href) = page_url.join(raw_href) else {
             continue;
         };
-        href.set_fragment(None);
+        let href = normalize_url(href);
         if same_origin(&href, base_url) && should_crawl_url(&href) {
             links.push(href);
         }
@@ -378,6 +395,7 @@ pub(super) async fn discover_asset_routes(
     base_url: &Url,
     seen_assets: &mut HashSet<String>,
     max_body_bytes: usize,
+    budget: &RequestBudget,
 ) -> Vec<Url> {
     let mut urls = Vec::new();
     let mut fetched = 0;
@@ -389,12 +407,16 @@ pub(super) async fn discover_asset_routes(
         let Ok(asset_url) = Url::parse(asset) else {
             continue;
         };
+        let asset_url = normalize_url(asset_url);
         if !same_origin(&asset_url, base_url) || !is_javascript_asset(&asset_url) {
             continue;
         }
         let asset_key = asset_url.to_string();
         if !seen_assets.insert(asset_key) {
             continue;
+        }
+        if !budget.try_reserve(&asset_url) {
+            break;
         }
         fetched += 1;
 
@@ -427,14 +449,14 @@ fn resolve_discovered_url(raw: &str, page_url: &Url, base_url: &Url) -> Option<U
     {
         return None;
     }
-    let Ok(mut url) = (if raw.starts_with("http://") || raw.starts_with("https://") {
+    let Ok(url) = (if raw.starts_with("http://") || raw.starts_with("https://") {
         Url::parse(raw)
     } else {
         page_url.join(raw)
     }) else {
         return None;
     };
-    url.set_fragment(None);
+    let url = normalize_url(url);
     if same_origin(&url, base_url) && should_crawl_url(&url) {
         Some(url)
     } else {
@@ -504,7 +526,109 @@ fn dedupe_urls(urls: Vec<Url>) -> Vec<Url> {
         .collect()
 }
 
+/// Canonicalizes a crawl-discovered URL so equivalent-but-differently-written
+/// variants collapse into one dedupe key instead of each independently
+/// consuming crawl/page budget: strips the fragment, collapses duplicate path
+/// separators (a common artifact of naive relative-link joining), and puts
+/// query parameters in a stable sorted order (the same parameter set in a
+/// different order is the same request to virtually every web server). Does
+/// not touch trailing slashes, since `/foo` and `/foo/` can legitimately be
+/// different resources and collapsing them risks silently skipping a path a
+/// security scan should have covered.
 pub(super) fn normalize_url(mut url: Url) -> Url {
     url.set_fragment(None);
+
+    let collapsed_path = collapse_duplicate_slashes(url.path());
+    if collapsed_path != url.path() {
+        url.set_path(&collapsed_path);
+    }
+
+    if url.query().is_some() {
+        let mut pairs: Vec<(String, String)> = url
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        pairs.sort();
+        let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+        for (key, value) in &pairs {
+            serializer.append_pair(key, value);
+        }
+        let normalized_query = serializer.finish();
+        url.set_query(if normalized_query.is_empty() {
+            None
+        } else {
+            Some(&normalized_query)
+        });
+    }
+
     url
+}
+
+fn collapse_duplicate_slashes(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut prev_slash = false;
+    for ch in path.chars() {
+        if ch == '/' {
+            if prev_slash {
+                continue;
+            }
+            prev_slash = true;
+        } else {
+            prev_slash = false;
+        }
+        out.push(ch);
+    }
+    if out.is_empty() {
+        "/".to_string()
+    } else {
+        out
+    }
+}
+
+#[cfg(test)]
+mod normalize_url_tests {
+    use super::*;
+
+    #[test]
+    fn strips_fragment() {
+        let url = Url::parse("https://example.com/page#section").unwrap();
+        assert_eq!(normalize_url(url).as_str(), "https://example.com/page");
+    }
+
+    #[test]
+    fn collapses_duplicate_path_slashes() {
+        let url = Url::parse("https://example.com/foo//bar///baz").unwrap();
+        assert_eq!(
+            normalize_url(url).as_str(),
+            "https://example.com/foo/bar/baz"
+        );
+    }
+
+    #[test]
+    fn sorts_query_parameters_so_reordered_variants_dedupe() {
+        let a = normalize_url(Url::parse("https://example.com/search?b=2&a=1").unwrap());
+        let b = normalize_url(Url::parse("https://example.com/search?a=1&b=2").unwrap());
+        assert_eq!(a, b);
+        assert_eq!(a.query(), Some("a=1&b=2"));
+    }
+
+    #[test]
+    fn preserves_repeated_query_keys_and_their_values() {
+        let url = Url::parse("https://example.com/list?tag=b&tag=a").unwrap();
+        let normalized = normalize_url(url);
+        assert_eq!(normalized.query(), Some("tag=a&tag=b"));
+    }
+
+    #[test]
+    fn does_not_collapse_trailing_slash_variants() {
+        let with_slash = normalize_url(Url::parse("https://example.com/foo/").unwrap());
+        let without_slash = normalize_url(Url::parse("https://example.com/foo").unwrap());
+        assert_ne!(with_slash, without_slash, "trailing-slash resources may legitimately differ; canonicalization must not merge them");
+    }
+
+    #[test]
+    fn leaves_urls_without_query_or_duplicate_slashes_unchanged() {
+        let url = Url::parse("https://example.com/plain/path").unwrap();
+        assert_eq!(normalize_url(url.clone()), url);
+    }
 }

@@ -1,6 +1,7 @@
 "use client";
 
-import { BookOpen, Globe2, History, ListChecks, LogOut, ShieldCheck, Table2 } from "lucide-react";
+import { BookOpen, Globe2, History, ListChecks, LogOut, Table2 } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { usePathname } from "next/navigation";
@@ -28,7 +29,17 @@ export function NavRail({ bottom }: { bottom?: React.ReactNode }) {
     <aside className="navRail" aria-label="Workspace navigation">
       <div className="brandBlock">
         <span className="brandIcon">
-          <ShieldCheck size={21} aria-hidden="true" />
+          {/* unoptimized: the Docker runtime image has no `sharp`, so
+              next/image's /_next/image resize endpoint 400s in production. */}
+          <Image
+            src="/chaosjpg.jpg"
+            alt=""
+            width={38}
+            height={38}
+            className="brandLogo"
+            priority
+            unoptimized
+          />
         </span>
         <div>
           <strong>Chaos</strong>

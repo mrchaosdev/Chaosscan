@@ -215,9 +215,16 @@ button {
   width: 38px;
   height: 38px;
   place-items: center;
+  overflow: hidden;
   border-radius: 10px;
   background: var(--accent);
   color: var(--accent-ink);
+}
+
+.brandLogo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .brandBlock strong,
@@ -342,7 +349,7 @@ a.railItem {
 
 .commandBar {
   display: grid;
-  grid-template-columns: minmax(220px, 0.42fr) minmax(620px, 1.58fr);
+  grid-template-columns: minmax(200px, 0.32fr) minmax(620px, 1.68fr);
   gap: 14px;
   align-items: start;
   min-height: 74px;
@@ -375,21 +382,11 @@ a.railItem {
 
 .scanCommand {
   display: grid;
-  grid-template-columns: minmax(280px, 1fr) 112px 124px minmax(96px, auto) minmax(126px, auto) 92px minmax(112px, auto);
-  gap: 9px;
+  grid-template-columns: minmax(260px, 1fr) 98px 110px minmax(82px, auto) minmax(106px, auto) 36px 36px minmax(112px, auto);
+  gap: 8px;
   align-items: center;
 }
 
-.profileSwitch {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(92px, 1fr)) auto;
-  gap: 7px;
-  align-items: stretch;
-}
-
-.profileSwitch button,
-.customProfilePill,
 .tabs button {
   min-height: 36px;
   border: 1px solid var(--line);
@@ -401,43 +398,10 @@ a.railItem {
   font-weight: 850;
 }
 
-.profileSwitch button {
-  display: grid;
-  gap: 2px;
-  justify-items: start;
-  text-align: left;
-}
-
-.profileSwitch button strong {
-  color: var(--ink);
-  font-size: 13px;
-  line-height: 1.1;
-}
-
-.profileSwitch button small {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 750;
-  line-height: 1.1;
-}
-
-.profileSwitch button.active,
 .tabs button.active {
   border-color: var(--accent);
   background: var(--accent-tint);
   color: var(--accent-dark);
-}
-
-.profileSwitch button.active strong {
-  color: var(--accent-dark);
-}
-
-.customProfilePill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--panel-soft);
-  white-space: nowrap;
 }
 
 .standardRail {
@@ -564,6 +528,119 @@ a.railItem {
   color: var(--ink);
   font-size: 12px;
   font-weight: 750;
+}
+
+/* Custom dropdown (components/Select.tsx). Native <select> popups are
+   OS/browser-rendered and ignore color-scheme on this platform, so anywhere
+   the popup needs to actually match the dark theme uses this instead. */
+.customSelect {
+  position: relative;
+  min-width: 0;
+}
+
+.selectTrigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.selectTrigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.selectTrigger:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.selectTriggerLabel {
+  overflow: hidden;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.selectChevron {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.12s ease;
+}
+
+.selectTrigger.open .selectChevron {
+  transform: rotate(180deg);
+}
+
+.selectPopup {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 100%;
+  width: max-content;
+  max-width: 320px;
+  max-height: 280px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+  box-shadow: var(--shadow-lg);
+}
+
+.selectOption {
+  overflow: hidden;
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.selectOption.active {
+  background: var(--surface-hover);
+}
+
+.selectOption.selected {
+  color: var(--accent-dark);
+  font-weight: 700;
+}
+
+.selectOption.active.selected {
+  background: var(--accent-tint);
+}
+
+.standardSelect .selectTrigger {
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.engineField .selectTrigger {
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.loginFlowGrid .selectTrigger,
+.engagementPanel .selectTrigger {
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 7px 9px;
 }
 
 .numberField span,
@@ -711,6 +788,14 @@ a.railItem {
   gap: 8px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
+}
+
+/* Nested inside .jobPanel (itself a .authPanel), which already draws the
+   section border/spacing above the label — the inner grid doesn't need its
+   own on top of that. */
+.jobPanel .engagementPanel {
+  padding-top: 0;
+  border-top: none;
 }
 
 .engagementPanel label,
@@ -1204,6 +1289,12 @@ a.railItem {
   line-height: 1.45;
 }
 
+.toolEvidenceIntro .toolEvidenceDisclaimer {
+  opacity: 0.7;
+  font-size: 11px;
+  font-style: italic;
+}
+
 .toolEvidenceGrid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1679,8 +1770,7 @@ a.railItem {
 .historyRecord:focus-visible,
 .iconButton:focus-visible,
 .runButton:focus-visible,
-.stopButton:focus-visible,
-.profileSwitch button:focus-visible {
+.stopButton:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
@@ -2536,7 +2626,7 @@ code {
   }
 
   .scanCommand {
-    grid-template-columns: minmax(260px, 1fr) 112px 124px repeat(3, minmax(82px, auto)) minmax(112px, auto);
+    grid-template-columns: minmax(240px, 1fr) 98px 110px minmax(82px, auto) minmax(106px, auto) 36px 36px minmax(112px, auto);
   }
 
   .engagementPanel,
@@ -2562,7 +2652,6 @@ code {
   .findingsToolbar,
   .engagementPanel,
   .loginFlowGrid,
-  .profileSwitch,
   .scanPlanBar,
   .progressBand,
   .workflowEditor,
@@ -2585,7 +2674,6 @@ code {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .profileSwitch,
   .scanPlanBar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2655,6 +2743,19 @@ code {
 
 .authToggle:hover:not(.active) {
   border-color: var(--muted);
+}
+
+.authToggle.iconOnly {
+  justify-content: center;
+  gap: 0;
+  padding: 6px;
+  width: 36px;
+}
+
+.authToggle.needsAttention {
+  border-color: var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .authPanel {
@@ -3315,8 +3416,6 @@ code {
 .runButton,
 .stopButton,
 .iconButton,
-.profileSwitch button,
-.customProfilePill,
 .tabs button,
 .urlField,
 .engineField,
@@ -3414,8 +3513,6 @@ code {
 }
 
 /* Buttons: flat shadcn variants with calm hover + pressed feedback */
-.profileSwitch button,
-.customProfilePill,
 .tabs button,
 .iconButton,
 .pageBtn,
@@ -3439,20 +3536,14 @@ code {
   box-shadow: none;
 }
 
-.profileSwitch button:hover:not(.active),
 .tabs button:hover:not(.active) {
   border-color: #3f3f46;
   color: var(--ink);
   background: var(--surface-hover);
 }
 
-.profileSwitch button.active {
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
 .iconButton:active:not(:disabled),
 .pageBtn:active:not(:disabled),
-.profileSwitch button:active,
 .runButton:active:not(:disabled),
 .stopButton:active:not(:disabled),
 .saveWorkflowButton:active:not(:disabled) {

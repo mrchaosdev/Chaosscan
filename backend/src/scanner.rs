@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     future::Future,
+    sync::Arc,
     time::Duration,
 };
 
@@ -21,6 +22,7 @@ use crate::{
 
 mod active;
 mod auth;
+mod budget;
 mod crawler;
 mod evidence;
 mod passive;
@@ -29,6 +31,7 @@ mod scope;
 use active::{run_active_checks, ActiveCheckContext};
 pub use auth::LoginConfig;
 use auth::{authenticate_client, safe_username};
+use budget::RequestBudget;
 use crawler::{
     discover_asset_routes, discover_embedded_routes, discover_same_origin_links,
     discover_seed_urls, fetch_page, normalize_url, should_crawl_url, FormProbe, PageSnapshot,
@@ -178,6 +181,7 @@ where
                 attempt.stop()
             }
         }))
+        .dns_resolver(Arc::new(scope_policy.resolver()))
         .user_agent("RuleScan/0.1 authorized-security-assessment")
         .default_headers(build_default_headers(&options.custom_headers))
         .cookie_store(true)
@@ -224,6 +228,7 @@ where
                     attempt.stop()
                 }
             }))
+            .dns_resolver(Arc::new(scope_policy.resolver()))
             .user_agent("RuleScan/0.1 authorized-security-assessment")
             .cookie_store(true)
             .build()
@@ -241,22 +246,45 @@ where
         })
         .await;
 
-        authenticate_client(&secondary, &base_url, secondary_login, config.max_body_bytes).await?;
+        authenticate_client(
+            &secondary,
+            &base_url,
+            secondary_login,
+            config.max_body_bytes,
+        )
+        .await?;
         Some(secondary)
     } else {
         None
     };
 
-    let mut queue = VecDeque::from([base_url.clone()]);
+    // Bounds total crawl-phase HTTP requests (page fetches with retries,
+    // robots.txt, sitemap, API schema probes, JS asset fetches) against the
+    // scan's own requested size, not just the page count: up to ~6 requests
+    // per crawled page (1 fetch + 1 retry + up to 4 JS asset fetches) plus a
+    // fixed overhead for the one-time robots/sitemap/schema discovery pass.
+    const CRAWL_REQUEST_BUDGET_MULTIPLIER: usize = 6;
+    const CRAWL_REQUEST_BUDGET_OVERHEAD: usize = 32;
+    let crawl_request_limit = options
+        .max_pages
+        .saturating_mul(CRAWL_REQUEST_BUDGET_MULTIPLIER)
+        .saturating_add(CRAWL_REQUEST_BUDGET_OVERHEAD);
+    let request_budget = Arc::new(RequestBudget::new(crawl_request_limit, crawl_request_limit));
+
+    // Depth 0 = the target itself and its seed URLs (sitemap/robots entry
+    // points); each followed link increments depth by one, bounded by
+    // `config.max_crawl_depth`.
+    let mut queue: VecDeque<(Url, usize)> = VecDeque::from([(base_url.clone(), 0)]);
     for seed in discover_seed_urls(
         &client,
         &base_url,
         options.active_checks,
         config.max_body_bytes,
+        &request_budget,
     )
     .await
     {
-        queue.push_back(seed);
+        queue.push_back((seed, 0));
     }
     let mut visited = HashSet::new();
     let mut seen_assets = HashSet::new();
@@ -278,19 +306,22 @@ where
     .await;
 
     const CRAWL_CONCURRENCY: usize = 8;
-    let mut in_flight: tokio::task::JoinSet<anyhow::Result<PageSnapshot>> =
+    let mut in_flight: tokio::task::JoinSet<anyhow::Result<(usize, PageSnapshot)>> =
         tokio::task::JoinSet::new();
 
     // Seed initial concurrent slots
     while in_flight.len() < CRAWL_CONCURRENCY && pages.len() + in_flight.len() < options.max_pages {
         match queue.pop_front() {
             None => break,
-            Some(url) => {
+            Some((url, depth)) => {
                 let normalized = normalize_url(url);
                 if visited.insert(normalized.clone()) {
                     let c = client.clone();
                     let mb = config.max_body_bytes;
-                    in_flight.spawn(async move { fetch_page(&c, normalized, mb).await });
+                    let b = Arc::clone(&request_budget);
+                    in_flight.spawn(async move {
+                        fetch_page(&c, normalized, mb, &b).await.map(|s| (depth, s))
+                    });
                 }
             }
         }
@@ -305,7 +336,7 @@ where
             }
         };
 
-        let snapshot = match result {
+        let (depth, snapshot) = match result {
             Err(error) if pages.is_empty() && in_flight.is_empty() => return Err(error),
             Err(error) => {
                 tracing::warn!(error = %error, "skipping page");
@@ -314,20 +345,22 @@ where
                 {
                     match queue.pop_front() {
                         None => break,
-                        Some(url) => {
+                        Some((url, depth)) => {
                             let normalized = normalize_url(url);
                             if visited.insert(normalized.clone()) {
                                 let c = client.clone();
                                 let mb = config.max_body_bytes;
-                                in_flight
-                                    .spawn(async move { fetch_page(&c, normalized, mb).await });
+                                let b = Arc::clone(&request_budget);
+                                in_flight.spawn(async move {
+                                    fetch_page(&c, normalized, mb, &b).await.map(|s| (depth, s))
+                                });
                             }
                         }
                     }
                 }
                 continue;
             }
-            Ok(snapshot) => snapshot,
+            Ok(pair) => pair,
         };
 
         findings.extend(evaluate_passive_rules(&snapshot, rules));
@@ -337,6 +370,7 @@ where
         for form in &snapshot.forms {
             if !form.action.is_empty() {
                 if let Ok(action_url) = snapshot.url.join(&form.action) {
+                    let action_url = normalize_url(action_url);
                     if same_origin(&action_url, &base_url) {
                         form_probes.push(FormProbe {
                             method: form.method.clone(),
@@ -368,16 +402,19 @@ where
                 &base_url,
                 &mut seen_assets,
                 config.max_body_bytes,
+                &request_budget,
             )
             .await,
         );
 
-        for link in discovered_links {
-            if pages.len() + queue.len() + in_flight.len() >= options.max_pages {
-                break;
-            }
-            if should_crawl_url(&link) && !visited.contains(&link) {
-                queue.push_back(link);
+        if depth < config.max_crawl_depth {
+            for link in discovered_links {
+                if pages.len() + queue.len() + in_flight.len() >= options.max_pages {
+                    break;
+                }
+                if should_crawl_url(&link) && !visited.contains(&link) {
+                    queue.push_back((link, depth + 1));
+                }
             }
         }
 
@@ -414,12 +451,15 @@ where
         {
             match queue.pop_front() {
                 None => break,
-                Some(url) => {
+                Some((url, depth)) => {
                     let normalized = normalize_url(url);
                     if visited.insert(normalized.clone()) {
                         let c = client.clone();
                         let mb = config.max_body_bytes;
-                        in_flight.spawn(async move { fetch_page(&c, normalized, mb).await });
+                        let b = Arc::clone(&request_budget);
+                        in_flight.spawn(async move {
+                            fetch_page(&c, normalized, mb, &b).await.map(|s| (depth, s))
+                        });
                     }
                 }
             }
