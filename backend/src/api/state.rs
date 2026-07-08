@@ -4,7 +4,7 @@ use axum::http::{header, HeaderValue, Method};
 use tokio::sync::Semaphore;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-use crate::{config::AppConfig, db::Database, rules::RuleSet};
+use crate::{config::AppConfig, db::Database, oob::OobStore, rules::RuleSet};
 
 /// Caps concurrent synchronous scans on the dev-only no-database fallback path
 /// (`run_scan_compat` when `db` is `None`), which has no worker queue to bound it.
@@ -16,6 +16,7 @@ pub struct AppState {
     pub(super) rules: Arc<RuleSet>,
     pub(super) db: Option<Database>,
     pub(super) inline_scan_semaphore: Arc<Semaphore>,
+    pub(super) oob_store: OobStore,
 }
 
 impl AppState {
@@ -25,6 +26,7 @@ impl AppState {
             rules,
             db,
             inline_scan_semaphore: Arc::new(Semaphore::new(INLINE_SCAN_MAX_CONCURRENCY)),
+            oob_store: OobStore::new(),
         }
     }
 

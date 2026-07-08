@@ -409,21 +409,21 @@ Definition of done:
 
 - A report can be sent to a customer with minimal manual editing. — closer: scope/methodology and evidence are no longer missing, but still one template for all audiences.
 
-### Phase 10: Observability And Operations - Medium Priority
+### Phase 10: Observability And Operations - Medium Priority — Mostly Done (2026-07-09)
 
 Tasks:
 
-- structured JSON logs
-- request id / scan id trace fields
-- `/metrics` endpoint protected internally
-- metrics: scans by status, queue latency, worker active jobs, findings by severity, request duration
-- Postgres backup/restore docs
-- retention policies for evidence/report/audit records
+- ~~structured JSON logs~~ — done: `RULESCAN_LOG_FORMAT=json`, shared init in `backend/src/logging.rs`, used by both `backend` and `worker` binaries.
+- ~~request id / scan id trace fields~~ — done: `x-request-id` set/propagated via `tower_http::request_id` in `backend/src/api/mod.rs`, attached to every HTTP request's tracing span; worker wraps each job's entire scan future in a `scan_id`-tagged span (`worker/src/main.rs`) so nested `scanner.rs` logs inherit it without threading the id through every function.
+- ~~`/metrics` endpoint protected internally~~ — done: `GET /metrics`, Prometheus text format, mounted under `api_routes` (same `X-Rulescan-Internal-Token` gate as everything else).
+- **metrics: scans by status, findings by severity** — done (`rulescan_scans_total{status}`, `rulescan_findings_total{severity}`). **Not done**: queue latency, worker active jobs, request duration histograms — would need either a metrics crate (`metrics`+`metrics-exporter-prometheus`) or hand-rolled histogram buckets; the current hand-rolled two-gauge approach doesn't scale to that without becoming its own mini-framework.
+- ~~Postgres backup/restore docs~~ — done, see README's "Observability & Operations" section (`pg_dump`/`pg_restore` commands, what to back up, a note that an untested restore path isn't a real backup).
+- ~~retention policies for evidence/report/audit records~~ — **credential** retention is done (`RULESCAN_CREDENTIAL_RETENTION_DAYS`, `db.rs::purge_expired_credentials`, run periodically from the worker loop). Evidence/report/audit-record retention (as opposed to credential retention specifically) is still open — those are lower-sensitivity than live login credentials, so this was judged the higher-priority half to ship first.
 
 Definition of done:
 
-- A failed scan can be debugged from logs and scan events.
-- Health fails clearly when DB/backend dependencies are broken.
+- A failed scan can be debugged from logs and scan events. — **met**: `scan_id`-tagged spans plus `request_id` cover both the HTTP and worker sides.
+- Health fails clearly when DB/backend dependencies are broken. — already met pre-existing (`/health` reflects DB connectivity).
 
 ## Security Guardrails
 
@@ -449,7 +449,7 @@ Before calling Chaos "client-ready":
 - jobs/targets workflow is clear
 - CI is green
 - Docker smoke test is documented and repeatable
-- basic observability exists
+- ~~basic observability exists~~ — done, see Phase 10
 
 ## Suggested Next Sprint
 

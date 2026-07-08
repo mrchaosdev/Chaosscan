@@ -48,16 +48,19 @@ export function NavRail({ bottom }: { bottom?: React.ReactNode }) {
       </div>
 
       <nav className="railNav">
-        {navItems.map(({ href, label, icon }) => (
-          <Link
-            key={href}
-            href={href}
-            className={`railItem ${pathname === href ? "active" : ""}`}
-          >
-            {icon}
-            {label}
-          </Link>
-        ))}
+        {navItems.map(({ href, label, icon }) => {
+          const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
+          return (
+            <Link
+              key={href}
+              href={href}
+              className={`railItem ${active ? "active" : ""}`}
+            >
+              {icon}
+              {label}
+            </Link>
+          );
+        })}
       </nav>
 
       <div className="railBottom">

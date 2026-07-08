@@ -1232,6 +1232,22 @@
       ]
     },
     {
+      "id": "RS-ACTIVE-OPENAPI-SCHEMA",
+      "title": "Public OpenAPI / Swagger Schema Exposed",
+      "enabled": true,
+      "mode": "active",
+      "check": "openapi_schema_probe",
+      "severity": "low",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Restrict API schema endpoints in production or publish only intentionally public API documentation. Remove internal/admin paths from public schemas and ensure every documented endpoint enforces authentication and authorization.",
+      "references": [
+        "https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/",
+        "https://owasp.org/www-project-web-security-testing-guide/",
+        "https://swagger.io/specification/"
+      ]
+    },
+    {
       "id": "RS-PASSIVE-JWT-IN-STORAGE",
       "title": "JWT Stored in localStorage / sessionStorage",
       "enabled": true,

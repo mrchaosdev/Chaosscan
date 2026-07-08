@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+﻿use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -76,6 +76,11 @@ pub struct ScanQueueStats {
     pub completed: i64,
     pub failed: i64,
     pub canceled: i64,
+}
+
+pub struct MetricsSnapshot {
+    pub queue: ScanQueueStats,
+    pub findings_by_severity: Vec<(String, i64)>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -516,6 +521,39 @@ impl Database {
         })
     }
 
+    /// Snapshot used by the `/metrics` endpoint. Deliberately just two cheap
+    /// aggregate queries (queue depth is already computed for `/health`;
+    /// findings-by-severity is a single `GROUP BY`) rather than a dedicated
+    /// metrics-collection pipeline — enough to answer "is the queue backing
+    /// up" and "what's the finding mix" without new infrastructure.
+    pub async fn metrics_snapshot(&self) -> Result<MetricsSnapshot> {
+        let queue = self.queue_stats().await?;
+
+        let rows = sqlx::query(
+            r#"
+            SELECT severity, COUNT(*) AS n
+            FROM scan_findings
+            GROUP BY severity;
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        let findings_by_severity = rows
+            .into_iter()
+            .map(|row| {
+                let severity: String = row.try_get("severity")?;
+                let n: i64 = row.try_get("n")?;
+                Ok((severity, n))
+            })
+            .collect::<Result<Vec<_>>>()?;
+
+        Ok(MetricsSnapshot {
+            queue,
+            findings_by_severity,
+        })
+    }
+
     pub async fn mark_running(&self, scan_id: Uuid) -> Result<()> {
         sqlx::query(
             r#"
@@ -739,6 +777,58 @@ impl Database {
             let scan_id: Uuid = row.try_get("id")?;
             self.insert_progress_event(scan_id, "failed", 100, 0, 0, message)
                 .await?;
+        }
+
+        Ok(rows.len() as u64)
+    }
+
+    /// Nulls out live credential material (`custom_headers`/`login_config`/
+    /// `secondary_login_config` and their `_enc` counterparts) on finished
+    /// scan runs older than `retention_days`. Auth material is only ever
+    /// needed while a job is queued/running for the worker to replay it —
+    /// keeping a client's cookies/bearer tokens/login password encrypted
+    /// forever after the engagement is done is unnecessary retained risk.
+    /// Only touches rows in a terminal state (`completed`/`failed`/
+    /// `canceled`) with a `finished_at`, so a job that's still queued or
+    /// running can never have its credentials purged out from under it.
+    pub async fn purge_expired_credentials(&self, retention_days: i64) -> Result<u64> {
+        let rows = sqlx::query(
+            r#"
+            UPDATE scan_runs
+            SET custom_headers = '{}'::jsonb,
+                custom_headers_enc = NULL,
+                login_config = NULL,
+                login_config_enc = NULL,
+                secondary_login_config = NULL,
+                secondary_login_config_enc = NULL,
+                updated_at = now()
+            WHERE status IN ('completed', 'failed', 'canceled')
+              AND finished_at IS NOT NULL
+              AND finished_at < now() - ($1 * INTERVAL '1 day')
+              AND (
+                  custom_headers <> '{}'::jsonb
+                  OR custom_headers_enc IS NOT NULL
+                  OR login_config IS NOT NULL
+                  OR login_config_enc IS NOT NULL
+                  OR secondary_login_config IS NOT NULL
+                  OR secondary_login_config_enc IS NOT NULL
+              )
+            RETURNING id;
+            "#,
+        )
+        .bind(retention_days)
+        .fetch_all(&self.pool)
+        .await?;
+
+        for row in &rows {
+            let scan_id: Uuid = row.try_get("id")?;
+            self.record_audit_event(
+                Some(scan_id),
+                None,
+                "scan.credentials_purged",
+                serde_json::json!({ "retentionDays": retention_days }),
+            )
+            .await?;
         }
 
         Ok(rows.len() as u64)
@@ -1442,7 +1532,11 @@ impl Database {
         Ok(findings)
     }
 
-    pub async fn list_engagements(&self, limit: i64) -> Result<Vec<EngagementSummary>> {
+    /// Returns one page of engagements plus the total count across all
+    /// pages (via `COUNT(*) OVER()`, evaluated after the `GROUP BY` so it
+    /// reflects distinct engagements, not scan-run rows — unaffected by
+    /// `LIMIT`/`OFFSET`, which Postgres applies last).
+    pub async fn list_engagements(&self, limit: i64, offset: i64) -> Result<(Vec<EngagementSummary>, i64)> {
         self.materialize_orphan_scan_runs().await?;
 
         let rows = sqlx::query(
@@ -1450,19 +1544,32 @@ impl Database {
             SELECT e.id, e.customer_name, e.engagement_name, e.authorized_by, e.scope_hosts,
                    e.status, e.notes, e.created_at, e.updated_at,
                    COUNT(sr.id) AS scan_count,
-                   COALESCE(SUM(sr.finding_count), 0) AS total_findings
+                   COALESCE(SUM(sr.finding_count), 0) AS total_findings,
+                   COUNT(*) OVER() AS total_count
             FROM engagements e
             LEFT JOIN scan_runs sr ON sr.engagement_id = e.id
             GROUP BY e.id
             ORDER BY e.created_at DESC
-            LIMIT $1;
+            LIMIT $1 OFFSET $2;
             "#,
         )
         .bind(limit)
+        .bind(offset)
         .fetch_all(&self.pool)
         .await?;
 
-        rows.into_iter().map(row_to_engagement_summary).collect()
+        let total = rows
+            .first()
+            .map(|row| row.try_get::<i64, _>("total_count"))
+            .transpose()?
+            .unwrap_or(0);
+
+        let engagements = rows
+            .into_iter()
+            .map(row_to_engagement_summary)
+            .collect::<Result<Vec<_>>>()?;
+
+        Ok((engagements, total))
     }
 
     async fn materialize_orphan_scan_runs(&self) -> Result<()> {
@@ -1949,6 +2056,7 @@ fn sanitize_findings(findings: &[ScanFinding]) -> Vec<ScanFinding> {
     findings
         .iter()
         .map(|finding| ScanFinding {
+            oob_token: None,
             id: sanitize_text(&finding.id),
             title: sanitize_text(&finding.title),
             severity: sanitize_text(&finding.severity),

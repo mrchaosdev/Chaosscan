@@ -1,4 +1,4 @@
-use super::*;
+﻿use super::*;
 
 pub(super) async fn check_xxe(
     client: &Client,
@@ -6,6 +6,7 @@ pub(super) async fn check_xxe(
     crawled_urls: &[Url],
     rule: &Rule,
     max_body_bytes: usize,
+    oob_base_url: Option<&str>,
 ) -> Vec<ScanFinding> {
     let mut findings = Vec::new();
 
@@ -107,6 +108,8 @@ pub(super) async fn check_xxe(
                 continue;
             };
 
+            let status = resp.status().as_u16();
+            let headers = resp.headers().clone();
             let Ok(bytes) = resp.bytes().await else {
                 continue;
             };
@@ -129,6 +132,10 @@ pub(super) async fn check_xxe(
                             sample(&body[start..end], 180)
                         ),
                     ));
+                    if let Some(f) = findings.last_mut() {
+                        f.evidence_request = Some(format_probe_request("POST", target, Some(payload)));
+                        f.evidence_response = Some(format_probe_response(status, &headers, &body, 2000));
+                    }
                     break 'outer;
                 }
             }
@@ -147,6 +154,10 @@ pub(super) async fn check_xxe(
                             sample(&body[start..end], 180)
                         ),
                     ));
+                    if let Some(f) = findings.last_mut() {
+                        f.evidence_request = Some(format_probe_request("POST", target, Some(payload)));
+                        f.evidence_response = Some(format_probe_response(status, &headers, &body, 2000));
+                    }
                     break 'outer;
                 }
             }
@@ -161,8 +172,49 @@ pub(super) async fn check_xxe(
 Blind XXE via out-of-band channel likely exploitable."
                         ),
                     ));
+                    if let Some(f) = findings.last_mut() {
+                        f.evidence_request = Some(format_probe_request("POST", target, Some(payload)));
+                        f.evidence_response = Some(format_probe_response(status, &headers, &body, 2000));
+                    }
                     break 'outer;
                 }
+            }
+        }
+    }
+
+    // Blind XXE via external DTD: only tried when the checks above found
+    // nothing (purely additive) and a self-hosted OOB listener is
+    // configured. A parser that processes the external DTD reference will
+    // fetch it from us even when the response body never reflects anything,
+    // which is a real confirmation rather than the error-message inference
+    // the "DTD processing detected" tier above relies on. Capped to the
+    // first 3 targets to bound the extra request volume.
+    if findings.is_empty() {
+        if let Some(oob_base) = oob_base_url {
+            for target in targets.iter().take(3) {
+                let token = crate::oob::generate_oob_token();
+                let dtd_payload = format!(
+                    "<?xml version=\"1.0\"?><!DOCTYPE r [<!ENTITY % x SYSTEM \"{oob_base}/oob/dtd/{token}\"> %x;]><r>oob</r>"
+                );
+                if client
+                    .post(target.clone())
+                    .header("Content-Type", "application/xml")
+                    .body(dtd_payload)
+                    .send()
+                    .await
+                    .is_err()
+                {
+                    continue;
+                }
+                let mut pending = finding(
+                    rule,
+                    target,
+                    Some("external DTD (OOB pending)".into()),
+                    "active probe (OOB pending)",
+                    "Blind XXE probe: external DTD reference pointed at an out-of-band listener, awaiting confirmation.".to_string(),
+                );
+                pending.oob_token = Some(token);
+                findings.push(pending);
             }
         }
     }
@@ -325,6 +377,7 @@ pub(super) async fn check_path_traversal(
             if status == 404 {
                 continue;
             }
+            let headers = resp.headers().clone();
             let Ok(bytes) = resp.bytes().await else {
                 continue;
             };
@@ -342,6 +395,10 @@ pub(super) async fn check_path_traversal(
                                 rule, &probe_url, Some(probe_key.clone()), "active probe",
                                 format!("Path traversal/LFI ({sig_type}) via '{probe_key}={payload}': signature '{sig}' found: ...{}...", sample(&body[start..end], 180)),
                             ));
+                            if let Some(f) = findings.last_mut() {
+                                f.evidence_request = Some(format_probe_request("GET", &probe_url, None));
+                                f.evidence_response = Some(format_probe_response(status, &headers, &body, 2000));
+                            }
                             break 'outer;
                         }
                     }
@@ -351,6 +408,10 @@ pub(super) async fn check_path_traversal(
                             rule, &probe_url, Some(probe_key.clone()), "active probe",
                             format!("PHP stream wrapper accepted: '{probe_key}={payload}' returned base64-encoded file content (php://filter)"),
                         ));
+                        if let Some(f) = findings.last_mut() {
+                            f.evidence_request = Some(format_probe_request("GET", &probe_url, None));
+                            f.evidence_response = Some(format_probe_response(status, &headers, &body, 2000));
+                        }
                         break 'outer;
                     }
                 }
@@ -365,6 +426,10 @@ pub(super) async fn check_path_traversal(
                                 rule, &probe_url, Some(probe_key.clone()), "active probe",
                                 format!("Path traversal/LFI (Windows, {sig_type}) via '{probe_key}={payload}': ...{}...", sample(&body[start..end], 180)),
                             ));
+                            if let Some(f) = findings.last_mut() {
+                                f.evidence_request = Some(format_probe_request("GET", &probe_url, None));
+                                f.evidence_response = Some(format_probe_response(status, &headers, &body, 2000));
+                            }
                             break 'outer;
                         }
                     }
@@ -385,6 +450,7 @@ pub(super) async fn check_ssrf(
     crawled_urls: &[Url],
     rule: &Rule,
     max_body_bytes: usize,
+    oob_base_url: Option<&str>,
 ) -> Vec<ScanFinding> {
     let mut findings = Vec::new();
 
@@ -711,6 +777,7 @@ pub(super) async fn check_ssrf(
             if status == 404 || status == 400 {
                 continue;
             }
+            let headers = resp.headers().clone();
             let Ok(bytes) = resp.bytes().await else {
                 continue;
             };
@@ -743,7 +810,41 @@ pub(super) async fn check_ssrf(
                         sample(&raw[start..end], 200)
                     ),
                 ));
+                if let Some(f) = findings.last_mut() {
+                    f.evidence_request = Some(format_probe_request("GET", &probe_url, None));
+                    f.evidence_response = Some(format_probe_response(status, &headers, &raw, 2000));
+                }
                 break 'outer;
+            }
+        }
+    }
+
+    // Blind SSRF via out-of-band callback: only tried when the in-band
+    // heuristics above found nothing (so this is purely additive) and a
+    // self-hosted OOB listener is configured. A target that fetches the
+    // callback URL proves it made the outbound request even when nothing
+    // it returns is reflected back to us. Capped to the first 4 cases to
+    // bound the extra request volume against the target.
+    if findings.is_empty() {
+        if let Some(oob_base) = oob_base_url {
+            for (url, orig_pairs, probe_key) in cases.iter().take(4) {
+                let token = crate::oob::generate_oob_token();
+                let callback_url = format!("{oob_base}/oob/cb/{token}");
+                let probe_url = build_probe_url(url, orig_pairs, probe_key, &callback_url);
+                if client.get(probe_url.clone()).send().await.is_err() {
+                    continue;
+                }
+                let mut pending = finding(
+                    rule,
+                    &probe_url,
+                    Some(probe_key.clone()),
+                    "active probe (OOB pending)",
+                    format!(
+                        "Blind SSRF probe: '{probe_key}' was set to an out-of-band callback URL, awaiting confirmation."
+                    ),
+                );
+                pending.oob_token = Some(token);
+                findings.push(pending);
             }
         }
     }
@@ -870,20 +971,24 @@ pub(super) async fn check_open_redirect(
                     qp.append_pair(k, if k == probe_key { probe_target } else { v });
                 }
             }
-            let Ok(resp) = no_follow.get(probe_url).send().await else {
+            let Ok(resp) = no_follow.get(probe_url.clone()).send().await else {
                 continue;
             };
             let status = resp.status().as_u16();
             if (301..=308).contains(&status) {
-                if let Some(loc) = header_value(resp.headers(), "location") {
+                let headers = resp.headers().clone();
+                if let Some(loc) = header_value(&headers, "location") {
                     if loc.contains("evil.rulescan-probe.invalid") {
-                        return Some(finding(
+                        let mut f = finding(
                             rule,
                             url,
                             Some(probe_key.clone()),
                             "active probe",
                             format!("Parameter '{probe_key}' on {url} redirected to: {loc}"),
-                        ));
+                        );
+                        f.evidence_request = Some(format_probe_request("GET", &probe_url, None));
+                        f.evidence_response = Some(format_probe_response(status, &headers, "", 2000));
+                        return Some(f);
                     }
                 }
             }
@@ -894,14 +999,15 @@ pub(super) async fn check_open_redirect(
     for param in &redirect_params {
         let mut probe_url = base_url.clone();
         probe_url.query_pairs_mut().append_pair(param, probe_target);
-        let Ok(response) = no_follow.get(probe_url).send().await else {
+        let Ok(response) = no_follow.get(probe_url.clone()).send().await else {
             continue;
         };
         let status = response.status().as_u16();
         if (301..=308).contains(&status) {
-            if let Some(location) = header_value(response.headers(), "location") {
+            let headers = response.headers().clone();
+            if let Some(location) = header_value(&headers, "location") {
                 if location.contains("evil.rulescan-probe.invalid") {
-                    return Some(finding(
+                    let mut f = finding(
                         rule,
                         base_url,
                         Some((*param).to_string()),
@@ -909,7 +1015,10 @@ pub(super) async fn check_open_redirect(
                         format!(
                             "Parameter '{param}' reflected external domain in Location: {location}"
                         ),
-                    ));
+                    );
+                    f.evidence_request = Some(format_probe_request("GET", &probe_url, None));
+                    f.evidence_response = Some(format_probe_response(status, &headers, "", 2000));
+                    return Some(f);
                 }
             }
         }
@@ -1002,6 +1111,7 @@ pub(super) async fn check_file_upload(
             if status == 200 || status == 201 {
                 if body_str.contains(execution_marker) {
                     findings.push(ScanFinding {
+                        oob_token: None,
                         id: rule.id.clone(),
                         title: rule.title.clone(),
                         severity: "critical".to_string(),
@@ -1027,6 +1137,7 @@ pub(super) async fn check_file_upload(
                 for sig in &url_sigs {
                     if body_str.contains(sig) {
                         findings.push(ScanFinding {
+                            oob_token: None,
                             id: rule.id.clone(),
                             title: rule.title.clone(),
                             severity: rule.severity.clone(),

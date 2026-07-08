@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import {
   Activity,
@@ -52,6 +52,12 @@ import {
   type ExternalEvidenceImport
 } from "@/lib/evidence-import";
 import { cvssLabel, cweFor, owaspFor } from "@/lib/taxonomy";
+import {
+  downloadBlob,
+  renderHtmlReport,
+  renderMarkdownReport,
+  type ExternalEvidenceSummary
+} from "@/lib/report";
 import type {
   EngagementSummary,
   ExternalEvidenceSource,
@@ -71,16 +77,6 @@ const FINDINGS_PAGE_SIZE = 25;
 type SeverityFilter = "all" | "critical" | "high" | "medium" | "low" | "info";
 type SortMode = "severity" | "title" | "confidence" | "location";
 type InspectorTab = "evidence" | "remediation" | "references" | "raw";
-
-type ExternalEvidenceSummary = {
-  id: string;
-  toolName: string;
-  fileName: string;
-  submittedFindingCount: number;
-  insertedFindingCount: number;
-  warningCount: number;
-  importedAt: string;
-};
 
 const severityOrder: Record<string, number> = {
   critical: 5, high: 4, medium: 3, low: 2, info: 1
@@ -1097,14 +1093,14 @@ export default function Home() {
           ) : null}
         </section>
 
-        <section className="toolEvidencePanel" aria-label="External tool evidence catalog">
+        <section className="toolEvidencePanel evidenceImportPanel" aria-label="External report import">
           <div className="toolEvidenceIntro">
-            <span>External Evidence Sources</span>
-            <strong>{externalToolEvidence.length} tools mapped</strong>
-            <p>Use these as import/manual evidence sources for the selected standard. Restricted tools stay operator-controlled.</p>
+            <span>Report Import</span>
+            <strong>External tools are not run by Scan</strong>
+            <p>Run Chaos or ZAP from this page. Upload external reports only when those tools were run separately under the engagement scope.</p>
             <p className="toolEvidenceDisclaimer">
-              Tool names are shown for interoperability only (e.g. import format support) - they are trademarks of
-              their respective owners, and Chaos is not affiliated with or endorsed by them.
+              Imports add evidence to the current report; they do not launch network scanners, exploitation tools,
+              brute forcing, packet capture, or password cracking.
             </p>
           </div>
           <div className="toolEvidenceGrid">
@@ -1119,7 +1115,7 @@ export default function Home() {
           <div className="externalImportBox">
             <div className="externalImportHead">
               <div>
-                <span>Import Evidence</span>
+                <span>Import Structured Report</span>
                 <strong>{externalImportFindingCount} imported findings</strong>
               </div>
               {externalImports.length > 0 && (
@@ -1135,7 +1131,7 @@ export default function Home() {
             </div>
             <div className="externalImportControls">
               <label>
-                <span>Tool</span>
+                <span>Source</span>
                 <select value={externalToolId} onChange={(event) => setExternalToolId(event.target.value)}>
                   {importToolOptions.map((tool) => (
                     <option key={tool.id} value={tool.id}>{tool.name}</option>
@@ -1167,6 +1163,18 @@ export default function Home() {
               </div>
             )}
           </div>
+          <details className="toolEvidenceCatalog">
+            <summary>Compatible evidence sources for {selectedStandard.shortLabel}</summary>
+            <div className="toolEvidenceGrid">
+              {externalToolEvidence.map((tool) => (
+                <div className={`toolEvidenceCard risk-${tool.risk}`} key={tool.id} title={tool.guardrail}>
+                  <span>{tool.group}</span>
+                  <strong>{tool.name}</strong>
+                  <em>{automationLabel(tool.automation)} - {externalToolRiskLabel(tool.risk)} risk</em>
+                </div>
+              ))}
+            </div>
+          </details>
         </section>
 
         <section className="riskPanel" aria-label="Risk intelligence">
@@ -1309,7 +1317,14 @@ export default function Home() {
               })}
 
               {visibleFindings.length === 0 && (
-                <EmptyState status={status} hasReport={reportFindings.length > 0} />
+                <EmptyState
+                  activeChecks={report.options.activeChecks}
+                  engine={report.options.engine ?? "rulescan"}
+                  hasReport={reportFindings.length > 0}
+                  maxPages={report.options.maxPages}
+                  pagesCrawled={reportPages.length}
+                  status={status}
+                />
               )}
 
               <Pagination
@@ -1753,15 +1768,6 @@ function compareFindings(a: ScanFinding, b: ScanFinding, sortMode: SortMode) {
   return a.title.localeCompare(b.title);
 }
 
-function downloadBlob(blob: Blob, filename: string) {
-  const url    = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href  = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
-
 /* ─── Sub-components ─── */
 
 function Metric({ title, value, severity }: { title: string; value: number; severity: Severity }) {
@@ -1997,12 +2003,27 @@ function InspectorContent({
   );
 }
 
-function EmptyState({ status, hasReport }: { status: ScanState; hasReport: boolean }) {
+function EmptyState({
+  status,
+  hasReport,
+  activeChecks,
+  engine,
+  pagesCrawled,
+  maxPages
+}: {
+  status: ScanState;
+  hasReport: boolean;
+  activeChecks: boolean;
+  engine: string;
+  pagesCrawled: number;
+  maxPages: number;
+}) {
   if (status === "running" || status === "canceling") {
     return (
       <div className="emptyState">
         <Loader2 size={21} className="spin" aria-hidden="true" />
-        <span>Scanning…</span>
+        <strong>Scanning</strong>
+        <em>Findings appear only when a rule captures evidence on a reachable page.</em>
       </div>
     );
   }
@@ -2010,548 +2031,41 @@ function EmptyState({ status, hasReport }: { status: ScanState; hasReport: boole
     return (
       <div className="emptyState">
         <Square size={18} aria-hidden="true" />
-        <span>Scan canceled</span>
+        <strong>Scan canceled</strong>
+        <em>Partial crawl data may still be available in the context panel.</em>
       </div>
     );
   }
   if (status === "done") {
+    if (hasReport) {
+      return (
+        <div className="emptyState">
+          <Search size={21} aria-hidden="true" />
+          <strong>No matching findings</strong>
+          <span>Adjust the search, severity filter, or sort order to bring findings back into view.</span>
+        </div>
+      );
+    }
+
+    const scanMode = engine === "zap" ? "ZAP spider/ascan" : activeChecks ? "Chaos active checks" : "Chaos passive checks";
+    const nextStep = activeChecks || engine === "zap"
+      ? "Review crawl coverage, authentication, and scope; automated scans only report evidence they can reach."
+      : "For deeper coverage, select Deep DAST, confirm authorization, and add auth material when the target requires login.";
     return (
       <div className="emptyState success">
         <CheckCircle2 size={21} aria-hidden="true" />
-        <span>{hasReport ? "No matching findings" : "No findings"}</span>
+        <strong>No findings recorded</strong>
+        <span>{scanMode} completed across {pagesCrawled}/{maxPages} URL slots without matching enabled rules.</span>
+        <em>{nextStep}</em>
       </div>
     );
   }
   return (
     <div className="emptyState">
       <Clock3 size={21} aria-hidden="true" />
-      <span>No report — enter a target and run a scan</span>
+      <strong>Ready to scan</strong>
+      <em>Enter a target and run Chaos or ZAP. External reports can be imported after a scan exists.</em>
     </div>
   );
 }
 
-const REPORT_SEV: Record<string, { fg: string; bg: string; label: string }> = {
-  critical: { fg: "#b42318", bg: "#fdecec", label: "Critical" },
-  high:     { fg: "#c2410c", bg: "#fdf0e8", label: "High" },
-  medium:   { fg: "#b45309", bg: "#fdf6e3", label: "Medium" },
-  low:      { fg: "#15803d", bg: "#e9f9ef", label: "Low" },
-  info:     { fg: "#1d4ed8", bg: "#e8effd", label: "Info" }
-};
-
-function renderHtmlReport(
-  report: ScanReport,
-  scan: StoredScanReport | null,
-  opts: {
-    autoPrint?: boolean;
-    standardId?: AssessmentStandardId;
-    hasAuthMaterial?: boolean;
-    externalEvidenceSources?: ExternalEvidenceSummary[];
-  } = {}
-) {
-  const order = ["critical", "high", "medium", "low", "info"] as const;
-  const counts = order.reduce<Record<string, number>>((acc, s) => {
-    acc[s] = report.findings.filter((f) => f.severity === s).length;
-    return acc;
-  }, {});
-  const total = report.findings.length;
-  const riskSnapshot = buildRiskSnapshot(report.findings, report.pages);
-  const riskColors: Record<RiskLevel, string> = {
-    clean: "#15803d",
-    low: "#15803d",
-    medium: "#b45309",
-    high: "#c2410c",
-    critical: "#b42318"
-  };
-  const riskLabel = riskSnapshot.level === "clean" ? "CLEAN" : riskSnapshot.label.toUpperCase();
-  const riskColor = riskColors[riskSnapshot.level];
-  const standardChecklist = buildStandardChecklist(
-    opts.standardId ?? "client_acceptance",
-    report,
-    scan,
-    { hasAuthMaterial: opts.hasAuthMaterial }
-  );
-  const externalTools = toolEvidenceForStandard(standardChecklist.standard.id);
-  const importedEvidence = opts.externalEvidenceSources ?? [];
-
-  let host = report.target;
-  try { host = new URL(report.target).hostname; } catch { /* keep raw */ }
-
-  const fmtDate = (iso?: string) => {
-    if (!iso) return "—";
-    const d = new Date(iso);
-    return isNaN(d.getTime()) ? "—" : d.toUTCString().replace("GMT", "UTC");
-  };
-
-  const bar = total === 0
-    ? `<div style="height:10px;border-radius:999px;background:#e9f9ef"></div>`
-    : `<div style="display:flex;height:10px;border-radius:999px;overflow:hidden;background:#eef2f6">` +
-      order.filter((s) => counts[s] > 0).map((s) =>
-        `<div style="width:${(counts[s] / total) * 100}%;background:${REPORT_SEV[s].fg}"></div>`
-      ).join("") + `</div>`;
-
-  const chips = order.map((s) => `
-      <div style="flex:1;min-width:96px;border:1px solid #e6ebf1;border-radius:10px;padding:14px 16px;text-align:center;background:${counts[s] > 0 ? REPORT_SEV[s].bg : "#fff"}">
-        <div style="font-size:10px;letter-spacing:1.5px;text-transform:uppercase;font-weight:700;color:${REPORT_SEV[s].fg}">${REPORT_SEV[s].label}</div>
-        <div style="font-size:26px;font-weight:800;margin-top:4px;color:${counts[s] > 0 ? REPORT_SEV[s].fg : "#c3cad3"}">${counts[s]}</div>
-      </div>`).join("");
-
-  const sorted = [...report.findings].sort(
-    (a, b) => (severityOrder[b.severity] ?? 0) - (severityOrder[a.severity] ?? 0)
-  );
-
-  const findingCards = sorted.length === 0
-    ? `<div style="border:1px solid #bfe6cd;background:#e9f9ef;border-radius:10px;padding:22px;text-align:center;color:#15803d;font-weight:600">No security issues were detected during this scan.</div>`
-    : sorted.map((f, i) => {
-      const sv = REPORT_SEV[f.severity] ?? REPORT_SEV.info;
-      const refs = (f.references ?? []).length
-        ? `<div class="fld"><div class="lbl">References</div><div style="font-size:12px;color:#1d4ed8;word-break:break-all">${f.references.map((r) => escapeHtml(r)).join(" · ")}</div></div>`
-        : "";
-      return `
-      <div class="card">
-        <div class="cardHead" style="background:${sv.fg}">
-          <span>${String(i + 1).padStart(2, "0")} · ${escapeHtml(f.title)}</span>
-          <span class="sevTag">${escapeHtml(f.severity)}</span>
-        </div>
-        <div class="cardBody">
-          <div class="grid2">
-            <div class="fld"><div class="lbl">URL</div><div class="val" style="word-break:break-all">${escapeHtml(f.url)}</div></div>
-            <div class="fld"><div class="lbl">Location</div><div class="val">${escapeHtml(f.location ?? "—")}${f.parameter ? " → " + escapeHtml(f.parameter) : ""}</div></div>
-          </div>
-          <div class="fld"><div class="lbl">Confidence</div><div class="val" style="text-transform:capitalize">${escapeHtml(f.confidence ?? "—")}</div></div>
-          <div class="fld"><div class="lbl">Evidence</div><pre class="ev">${escapeHtml(f.evidence ?? "—")}</pre></div>
-          <div class="fld"><div class="lbl">Remediation</div><div class="val">${escapeHtml(f.remediation ?? "—")}</div></div>
-          ${refs}
-        </div>
-      </div>`;
-    }).join("");
-
-  const scopeRows: [string, string][] = [
-    ["Customer", scan?.customerName ?? ""],
-    ["Engagement", scan?.engagementName ?? ""],
-    ["Authorized By", scan?.authorizedBy ?? ""],
-    ["Scope Hosts", (scan?.scopeHosts ?? []).join(", ")],
-    ["Authorization", scan ? (scan.authorized ? "Confirmed authorized scope" : "Not marked authorized") : ""],
-    ["Methodology", `${report.options.activeChecks ? "Active + passive" : "Passive-only"} automated scan, ${report.options.engine === "zap" ? "OWASP ZAP" : "Chaos/rulescan"} engine, up to ${report.options.maxPages} pages crawled.`]
-  ].filter(([, value]) => value.trim().length > 0) as [string, string][];
-
-  const scopeSection = scopeRows.length === 0 ? "" : `
-      <div class="section">
-        <div class="h">Scope &amp; Methodology</div>
-        <div class="stats" style="flex-direction:column;align-items:stretch;gap:10px">
-          ${scopeRows.map(([label, value]) => `
-            <div style="display:flex;gap:14px;font-size:12.5px;border-bottom:1px solid #eef2f6;padding-bottom:8px">
-              <div style="width:140px;flex-shrink:0;color:#64748b;font-weight:700;text-transform:uppercase;font-size:10px;letter-spacing:0.5px;padding-top:2px">${escapeHtml(label)}</div>
-              <div style="flex:1;word-break:break-word">${escapeHtml(value)}</div>
-            </div>`).join("")}
-        </div>
-      </div>`;
-
-  const controlMapSection = standardChecklist.standard.evidenceControls?.length ? `
-      <div class="section">
-        <div class="h">Control Evidence Map</div>
-        <div class="controlMap">
-          ${standardChecklist.standard.evidenceControls.map((control) => `
-            <div class="controlMapCard">
-              <div><span class="controlId">${escapeHtml(control.id)}</span><strong>${escapeHtml(control.label)}</strong></div>
-              <p>${escapeHtml(control.evidence)}</p>
-              <p class="limit"><strong>Limit:</strong> ${escapeHtml(control.limitation)}</p>
-            </div>`).join("")}
-        </div>
-      </div>` : "";
-
-  const externalToolsSection = externalTools.length ? `
-      <div class="section">
-        <div class="h">External Evidence Sources</div>
-        <p class="toolMapDisclaimer">Tool names are shown for interoperability only (e.g. import format support) -
-          they are trademarks of their respective owners, and Chaos is not affiliated with or endorsed by them.</p>
-        <div class="toolMap">
-          ${externalTools.map((tool) => `
-            <div class="toolMapCard">
-              <span class="toolGroup">${escapeHtml(tool.group)}</span>
-              <strong>${escapeHtml(tool.name)}</strong>
-              <em>${escapeHtml(automationLabel(tool.automation))} | ${escapeHtml(externalToolRiskLabel(tool.risk))} risk</em>
-              <p>${escapeHtml(tool.summary)}</p>
-              <p><strong>Evidence:</strong> ${escapeHtml(tool.evidence.join(", "))}</p>
-              <p><strong>Guardrail:</strong> ${escapeHtml(tool.guardrail)}</p>
-            </div>`).join("")}
-        </div>
-      </div>` : "";
-
-  const importedEvidenceSection = importedEvidence.length ? `
-      <div class="section">
-        <div class="h">Imported Evidence Summary</div>
-        <div class="importSummary">
-          <div class="importSummaryRow"><span>Tool</span><span>File</span><span>Inserted/Submitted</span></div>
-          ${importedEvidence.map((item) => `
-            <div class="importSummaryRow">
-              <strong>${escapeHtml(item.toolName)}</strong>
-              <span>${escapeHtml(item.fileName)}</span>
-              <span>${item.insertedFindingCount}/${item.submittedFindingCount}</span>
-            </div>`).join("")}
-        </div>
-      </div>` : "";
-
-  const evidenceEntries = sorted
-    .map((f, i) => ({ f, num: i + 1 }))
-    .filter(({ f }) => f.evidenceRequest || f.evidenceResponse);
-
-  const evidenceAppendix = evidenceEntries.length === 0 ? "" : `
-      <div class="section">
-        <div class="h">Evidence Appendix</div>
-        ${evidenceEntries.map(({ f, num }) => `
-          <div class="card">
-            <div class="cardHead" style="background:#334155">
-              <span>${String(num).padStart(2, "0")} · ${escapeHtml(f.title)}</span>
-            </div>
-            <div class="cardBody">
-              ${f.evidenceRequest ? `<div class="fld"><div class="lbl">Request</div><pre class="ev">${escapeHtml(f.evidenceRequest)}</pre></div>` : ""}
-              ${f.evidenceResponse ? `<div class="fld"><div class="lbl">Response</div><pre class="ev">${escapeHtml(f.evidenceResponse)}</pre></div>` : ""}
-            </div>
-          </div>`).join("")}
-      </div>`;
-
-  const pageRows = report.pages.map((p) => `
-      <tr>
-        <td style="word-break:break-all;color:#1d4ed8">${escapeHtml(p.url)}</td>
-        <td style="font-weight:700;color:${p.status >= 400 ? "#b42318" : "#15803d"}">${p.status}</td>
-        <td>${escapeHtml(p.title || "—")}</td>
-        <td>${p.links}</td>
-        <td>${p.forms}</td>
-      </tr>`).join("");
-
-  const autoPrint = opts.autoPrint
-    ? `<script>window.addEventListener('load',function(){setTimeout(function(){window.print();},250);});</script>`
-    : "";
-
-  return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Chaos — Security Assessment · ${escapeHtml(host)}</title>
-    <style>
-      * { box-sizing: border-box; }
-      @page { margin: 16mm; }
-      body { font-family: 'Segoe UI', Arial, Helvetica, sans-serif; margin: 0; color: #0f172a; background: #f1f5f9; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-      .sheet { max-width: 880px; margin: 0 auto; background: #fff; }
-      .noprint { position: sticky; top: 0; display: flex; justify-content: flex-end; gap: 10px; padding: 12px 16px; background: #0c1119; }
-      .noprint button { font: inherit; font-weight: 700; font-size: 13px; border: 0; border-radius: 8px; padding: 9px 18px; background: #2dd4bf; color: #04231e; cursor: pointer; }
-      @media print { .noprint { display: none; } body { background: #fff; } }
-      .cover { background: linear-gradient(135deg,#0b1220 0%,#0e2a2a 55%,#0f3d3a 100%); color: #e6edf3; padding: 46px 48px 40px; }
-      .brand { display: flex; align-items: center; gap: 12px; }
-      .mark { width: 40px; height: 40px; border-radius: 10px; background: rgba(45,212,191,0.16); display: flex; align-items: center; justify-content: center; }
-      .brand .name { font-size: 24px; font-weight: 800; letter-spacing: -0.5px; }
-      .eyebrow { font-size: 11px; letter-spacing: 3px; text-transform: uppercase; color: #7f93a8; }
-      .coverRow { display: flex; justify-content: space-between; align-items: flex-start; }
-      .conf { text-align: right; font-size: 12px; color: #7f93a8; }
-      .coverTarget { margin-top: 30px; padding-top: 22px; border-top: 1px solid rgba(255,255,255,0.12); }
-      .coverTarget .t { font-size: 20px; font-weight: 700; color: #5eead4; word-break: break-all; }
-      .riskPill { display: inline-block; margin-top: 16px; border-radius: 8px; padding: 8px 18px; font-weight: 800; font-size: 15px; letter-spacing: 1px; background: ${riskColor}; color: #fff; }
-      .section { padding: 30px 48px 8px; }
-      .h { font-size: 11px; letter-spacing: 2.5px; text-transform: uppercase; color: #64748b; font-weight: 700; margin-bottom: 14px; }
-      .chips { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
-      .stats { display: flex; gap: 26px; flex-wrap: wrap; background: #f8fafc; border: 1px solid #e6ebf1; border-radius: 10px; padding: 16px 22px; }
-      .stats .k { font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #64748b; }
-      .stats .v { font-size: 17px; font-weight: 700; margin-top: 2px; }
-      .riskInsight { display: grid; grid-template-columns: 1fr 140px 120px; gap: 10px; margin-top: 14px; }
-      .riskInsight div, .nextActions span { border: 1px solid #e6ebf1; border-radius: 10px; background: #fff; padding: 12px 14px; }
-      .riskInsight strong, .riskInsight span { display: block; }
-      .riskInsight strong { font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #64748b; margin-bottom: 4px; }
-      .riskInsight span { font-size: 12.5px; line-height: 1.45; }
-      .nextActions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
-      .nextActions span { font-size: 12px; color: #0f172a; }
-      .standardReport { border: 1px solid #e6ebf1; border-radius: 10px; overflow: hidden; }
-      .standardReportHead { display: grid; grid-template-columns: 1fr 130px; gap: 16px; align-items: center; background: #f8fafc; padding: 16px 18px; }
-      .standardReportHead span { display: block; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #64748b; font-weight: 700; }
-      .standardReportHead strong { display: block; margin-top: 4px; font-size: 17px; }
-      .standardReportHead p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.45; color: #334155; }
-      .standardDecision { text-align: right; }
-      .standardDecision strong { color: ${standardChecklist.decision === "pass" ? "#15803d" : standardChecklist.decision === "review" ? "#b45309" : "#b42318"}; text-transform: uppercase; }
-      .standardReportChecks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; }
-      .standardReportChecks div { border-top: 1px solid #e6ebf1; padding: 11px 14px; }
-      .standardReportChecks div:nth-child(odd) { border-right: 1px solid #e6ebf1; }
-      .standardReportChecks span { display: inline-block; min-width: 42px; margin-right: 8px; border-radius: 999px; padding: 2px 7px; font-size: 10px; font-weight: 800; text-transform: uppercase; text-align: center; }
-      .standardReportChecks .pass span { background: #e9f9ef; color: #15803d; }
-      .standardReportChecks .warn span { background: #fdf6e3; color: #b45309; }
-      .standardReportChecks .fail span { background: #fdecec; color: #b42318; }
-      .standardReportChecks strong { font-size: 12.5px; }
-      .controlMap { display: grid; gap: 12px; }
-      .controlMapCard { border: 1px solid #e6ebf1; border-radius: 10px; padding: 14px 16px; page-break-inside: avoid; }
-      .controlMapCard .controlId { display: inline-block; min-width: 54px; margin-right: 8px; border-radius: 999px; background: #e8effd; color: #1d4ed8; padding: 3px 8px; font-size: 11px; font-weight: 800; }
-      .controlMapCard strong { font-size: 13.5px; }
-      .controlMapCard p { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; color: #334155; }
-      .controlMapCard .limit { color: #64748b; }
-      .toolMapDisclaimer { margin: 0 0 10px; color: #94a3b8; font-size: 11px; font-style: italic; }
-      .toolMap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-      .toolMapCard { border: 1px solid #e6ebf1; border-radius: 10px; padding: 14px 16px; page-break-inside: avoid; }
-      .toolMapCard .toolGroup { display: block; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #64748b; font-weight: 700; margin-bottom: 4px; }
-      .toolMapCard strong { font-size: 14px; }
-      .toolMapCard em { display: block; margin-top: 4px; color: #64748b; font-size: 11.5px; font-style: normal; }
-      .toolMapCard p { margin: 8px 0 0; font-size: 12.5px; line-height: 1.45; color: #334155; }
-      .importSummary { border: 1px solid #e6ebf1; border-radius: 10px; overflow: hidden; }
-      .importSummaryRow { display: grid; grid-template-columns: 150px 1fr 90px; gap: 12px; border-top: 1px solid #eef2f6; padding: 10px 14px; font-size: 12.5px; }
-      .importSummaryRow:first-child { border-top: 0; background: #f8fafc; color: #64748b; font-size: 10px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
-      .importSummaryRow strong { font-size: 12.5px; }
-      .card { border: 1px solid #e6ebf1; border-radius: 10px; overflow: hidden; margin-bottom: 16px; page-break-inside: avoid; }
-      .cardHead { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 11px 18px; color: #fff; font-weight: 700; font-size: 13.5px; }
-      .cardHead .sevTag { background: rgba(255,255,255,0.22); border-radius: 5px; padding: 2px 9px; font-size: 11px; text-transform: uppercase; }
-      .cardBody { padding: 16px 18px; display: grid; gap: 12px; }
-      .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 22px; }
-      .lbl { font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #94a3b8; margin-bottom: 3px; }
-      .val { font-size: 12.5px; line-height: 1.5; }
-      .ev { margin: 0; font-size: 11.5px; background: #0f172a; color: #e2e8f0; border-radius: 6px; padding: 10px 12px; white-space: pre-wrap; word-break: break-word; font-family: 'SFMono-Regular', Consolas, monospace; }
-      table { width: 100%; border-collapse: collapse; font-size: 12px; }
-      thead th { text-align: left; padding: 9px 12px; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #64748b; border-bottom: 2px solid #e6ebf1; }
-      tbody td { padding: 8px 12px; border-bottom: 1px solid #eef2f6; vertical-align: top; }
-      .foot { margin-top: 24px; background: #0c1119; color: #7f93a8; padding: 22px 48px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
-      .foot .cta { color: #5eead4; font-weight: 700; }
-    </style>
-  </head>
-  <body>
-    <div class="sheet">
-      <div class="noprint"><button onclick="window.print()">⬇ Save as PDF</button></div>
-
-      <div class="cover">
-        <div class="coverRow">
-          <div class="brand">
-            <span class="mark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2dd4bf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
-            <div>
-              <div class="eyebrow">Security Assessment</div>
-              <div class="name">Chaos</div>
-            </div>
-          </div>
-          <div class="conf"><div style="color:#ccd6f6;font-weight:700;margin-bottom:4px">CONFIDENTIAL</div>${fmtDate(report.startedAt)}</div>
-        </div>
-        <div class="coverTarget">
-          <div class="eyebrow" style="margin-bottom:6px">Target</div>
-          <div class="t">${escapeHtml(report.target)}</div>
-          <div class="riskPill">RISK: ${riskLabel} / ${riskSnapshot.score}</div>
-        </div>
-      </div>
-
-      <div class="section">
-        <div class="h">Executive Summary</div>
-        <div class="chips">${chips}</div>
-        ${bar}
-        <div class="stats" style="margin-top:18px">
-          <div><div class="k">Total Findings</div><div class="v">${total}</div></div>
-          <div><div class="k">Pages Crawled</div><div class="v">${report.pages.length} / ${report.options.maxPages}</div></div>
-          <div><div class="k">Scan Type</div><div class="v">${report.options.activeChecks ? "Active + Passive" : "Passive"}</div></div>
-          <div><div class="k">Engine</div><div class="v" style="text-transform:capitalize">${escapeHtml(report.options.engine === "zap" ? "ZAP" : "Chaos")}</div></div>
-          <div><div class="k">Completed</div><div class="v" style="font-size:12px">${fmtDate(report.finishedAt)}</div></div>
-        </div>
-        <div class="riskInsight">
-          <div><strong>Risk summary</strong><span>${escapeHtml(riskSnapshot.summary)}</span></div>
-          <div><strong>Evidence ready</strong><span>${riskSnapshot.evidenceReady}/${total}</span></div>
-          <div><strong>Affected URLs</strong><span>${riskSnapshot.affectedUrls}</span></div>
-        </div>
-        <div class="nextActions">
-          ${riskSnapshot.nextActions.map((action) => `<span>${escapeHtml(action)}</span>`).join("")}
-        </div>
-      </div>
-      <div class="section">
-        <div class="h">Assessment Standard</div>
-        <div class="standardReport">
-          <div class="standardReportHead">
-            <div>
-              <span>Standard</span>
-              <strong>${escapeHtml(standardChecklist.standard.label)}</strong>
-              <p>${escapeHtml(standardChecklist.standard.summary)}</p>
-            </div>
-            <div class="standardDecision">
-              <span>Gate</span>
-              <strong>${escapeHtml(standardChecklist.decisionLabel)}</strong>
-              <p>${standardChecklist.passed}/${standardChecklist.total} checks met</p>
-            </div>
-          </div>
-          <div class="standardReportChecks">
-            ${standardChecklist.checks.map((check) => `
-              <div class="${check.status}">
-                <span>${escapeHtml(check.status)}</span>
-                <strong>${escapeHtml(check.label)}</strong>
-              </div>`).join("")}
-          </div>
-        </div>
-      </div>
-      ${controlMapSection}
-      ${externalToolsSection}
-      ${importedEvidenceSection}
-      ${scopeSection}
-      <div class="section">
-        <div class="h">Findings Detail</div>
-        ${findingCards}
-      </div>
-      ${evidenceAppendix}
-      ${report.pages.length ? `
-      <div class="section">
-        <div class="h">Pages Crawled (${report.pages.length})</div>
-        <table>
-          <thead><tr><th>URL</th><th>Status</th><th>Title</th><th>Links</th><th>Forms</th></tr></thead>
-          <tbody>${pageRows}</tbody>
-        </table>
-      </div>` : ""}
-
-      <div class="foot">
-        <div><div class="cta">Chaos — Web Security Scanner</div><div>Automated findings. Validate before final risk acceptance.</div></div>
-        <div style="text-align:right"><div style="color:#ccd6f6">${escapeHtml(host)}</div><div>${fmtDate(report.startedAt)}</div></div>
-      </div>
-    </div>
-    ${autoPrint}
-  </body>
-</html>`;
-}
-
-function renderMarkdownReport(
-  report: ScanReport,
-  scan: StoredScanReport | null = null,
-  standardId: AssessmentStandardId = "client_acceptance",
-  hasAuthMaterial = false,
-  externalEvidenceSources: ExternalEvidenceSummary[] = []
-) {
-  const riskSnapshot = buildRiskSnapshot(report.findings, report.pages);
-  const standardChecklist = buildStandardChecklist(standardId, report, scan, { hasAuthMaterial });
-  const externalTools = toolEvidenceForStandard(standardChecklist.standard.id);
-  const lines = [
-    "# Chaos Security Assessment Report",
-    "",
-    `**Target:** \`${report.target}\``,
-    `**Engine:** \`${report.options.engine ?? "rulescan"}\``,
-    `**Risk Score:** ${riskSnapshot.score}/100 (${riskSnapshot.label})`,
-    `**Risk Summary:** ${riskSnapshot.summary}`,
-    ...(report.options.activeChecks || report.options.engine === "zap"
-      ? ["**Assessment note:** Active findings are automated scanner results and should be validated before final risk acceptance."]
-      : []),
-    `**Started:** ${report.startedAt || "n/a"}`,
-    `**Finished:** ${report.finishedAt || "n/a"}`,
-    `**URLs:** ${report.pages.length}`,
-    `**Findings:** ${report.findings.length}`,
-    "",
-    "## Scope & Methodology",
-    "",
-    ...(scan?.customerName ? [`- **Customer:** ${scan.customerName}`] : []),
-    ...(scan?.engagementName ? [`- **Engagement:** ${scan.engagementName}`] : []),
-    ...(scan?.authorizedBy ? [`- **Authorized By:** ${scan.authorizedBy}`] : []),
-    ...(scan?.scopeHosts?.length ? [`- **Scope Hosts:** ${scan.scopeHosts.join(", ")}`] : []),
-    `- **Authorization:** ${scan ? (scan.authorized ? "Confirmed authorized scope" : "Not marked authorized") : "n/a"}`,
-    `- **Methodology:** ${report.options.activeChecks ? "Active + passive" : "Passive-only"} automated scan, ${report.options.engine === "zap" ? "OWASP ZAP" : "Chaos/rulescan"} engine, up to ${report.options.maxPages} pages crawled.`,
-    "",
-    "## Assessment Standard",
-    "",
-    `- **Standard:** ${standardChecklist.standard.label}`,
-    `- **Gate:** ${standardChecklist.decisionLabel}`,
-    `- **Checks Met:** ${standardChecklist.passed}/${standardChecklist.total}`,
-    "",
-    ...standardChecklist.checks.map((check) => `- **${check.status.toUpperCase()}** ${check.label}: ${check.detail}`),
-    "",
-    ...(standardChecklist.standard.evidenceControls?.length
-      ? [
-          "## Control Evidence Map",
-          "",
-          ...standardChecklist.standard.evidenceControls.flatMap((control) => [
-            `### ${control.id} ${control.label}`,
-            "",
-            `- **Evidence produced:** ${control.evidence}`,
-            `- **Limit:** ${control.limitation}`,
-            ""
-          ])
-        ]
-      : []),
-    ...(externalTools.length
-      ? [
-          "## External Evidence Sources",
-          "",
-          "*Tool names are shown for interoperability only (e.g. import format support) - they are trademarks of " +
-            "their respective owners, and Chaos is not affiliated with or endorsed by them.*",
-          "",
-          ...externalTools.flatMap((tool) => [
-            `### ${tool.name}`,
-            "",
-            `- **Group:** ${tool.group}`,
-            `- **Mode:** ${automationLabel(tool.automation)}`,
-            `- **Risk:** ${externalToolRiskLabel(tool.risk)}`,
-            `- **Evidence:** ${tool.evidence.join(", ")}`,
-            `- **Guardrail:** ${tool.guardrail}`,
-            ""
-          ])
-        ]
-      : []),
-    ...(externalEvidenceSources.length
-      ? [
-          "## Imported Evidence Summary",
-          "",
-          "| Tool | File | Submitted | Inserted | Warnings |",
-          "| --- | --- | ---: | ---: | ---: |",
-          ...externalEvidenceSources.map((item) =>
-            `| ${item.toolName} | ${item.fileName} | ${item.submittedFindingCount} | ${item.insertedFindingCount} | ${item.warningCount} |`
-          ),
-          ""
-        ]
-      : []),
-    "## Priority Actions",
-    "",
-    ...riskSnapshot.nextActions.map((action) => `- ${action}`),
-    "",
-    "## Findings",
-    ""
-  ];
-
-  if (report.findings.length === 0) {
-    lines.push("No findings were recorded.");
-    return lines.join("\n");
-  }
-
-  report.findings.forEach((finding, index) => {
-    lines.push(`### ${index + 1}. ${finding.title} [${finding.severity.toUpperCase()}]`);
-    lines.push("");
-    lines.push(`- **Workflow:** \`${finding.workflowStatus ?? "new"}\``);
-    lines.push(`- **CVSS:** ${cvssLabel(finding.severity)}`);
-    if (cweFor(finding.id)) lines.push(`- **CWE:** ${cweFor(finding.id)}`);
-    if (owaspFor(finding.id)) lines.push(`- **OWASP:** ${owaspFor(finding.id)}`);
-    lines.push(`- **Confidence:** ${finding.confidence}`);
-    lines.push(`- **Validation:** ${validationLabel(finding)}`);
-    lines.push(`- **URL:** \`${finding.url}\``);
-    lines.push(`- **Location:** ${finding.parameter ?? finding.location}`);
-    lines.push(`- **Evidence:** ${finding.evidence}`);
-    lines.push(`- **Remediation:** ${finding.remediation}`);
-    lines.push(`- **Priority Guidance:** ${remediationPriority(finding)}`);
-    if (finding.remediationNotes) lines.push(`- **Notes:** ${finding.remediationNotes}`);
-    if (finding.references.length > 0) {
-      lines.push("- **References:**");
-      finding.references.forEach((ref) => lines.push(`  - ${ref}`));
-    }
-    lines.push("");
-  });
-
-  const evidenceEntries = report.findings
-    .map((f, i) => ({ f, num: i + 1 }))
-    .filter(({ f }) => f.evidenceRequest || f.evidenceResponse);
-  if (evidenceEntries.length > 0) {
-    lines.push("## Evidence Appendix");
-    lines.push("");
-    evidenceEntries.forEach(({ f, num }) => {
-      lines.push(`### ${num}. ${f.title}`);
-      lines.push("");
-      if (f.evidenceRequest) {
-        lines.push("**Request:**");
-        lines.push("```");
-        lines.push(f.evidenceRequest);
-        lines.push("```");
-      }
-      if (f.evidenceResponse) {
-        lines.push("**Response:**");
-        lines.push("```");
-        lines.push(f.evidenceResponse);
-        lines.push("```");
-      }
-      lines.push("");
-    });
-  }
-
-  return lines.join("\n");
-}
-
-function escapeHtml(value: string) {
-  return value
-    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;").replaceAll("'", "&#039;");
-}

@@ -16,10 +16,10 @@ The goal is not to clone Acunetix one-to-one. The goal is a practical analyst wo
 
 ## What Works Now
 
-- Same-origin HTTP crawler with max-page limits and target safety checks.
+- Same-origin HTTP crawler with max-page limits, target safety checks, sitemap/robots/OpenAPI discovery, form-action crawling, embedded JavaScript/API route mining, and optional Playwright browser-assisted discovery for deep Chaos scans.
 - Passive checks for headers, cookies, forms, CORS, mixed content, cache-control, info disclosure, source maps, and more.
-- Authorized active checks for injection, auth bypass, JWT, GraphQL, upload, SSRF-style probes, file exposure, CORS, default creds, and other rule families.
-- `rules/baseline.json` currently contains 81 rules: 39 passive and 42 active.
+- Authorized active checks for injection, auth bypass, JWT, GraphQL, OpenAPI/Swagger exposure, upload, SSRF-style probes, file exposure, CORS, default creds, and other rule families.
+- `rules/baseline.json` currently contains 84 rules: 40 passive and 44 active.
 - Async scan jobs, worker claim/complete flow, progress log, cancellation, scan history, and stored report retrieval.
 - PostgreSQL tables for engagements/jobs, scan runs, scan pages, scan findings, progress events, and audit events.
 - `/customers` Jobs view: groups scans by website/customer engagement and backfills older orphan scans into jobs.
@@ -29,7 +29,7 @@ The goal is not to clone Acunetix one-to-one. The goal is a practical analyst wo
 - Frontend risk intelligence layer: risk score, top priorities, evidence readiness, affected URL counts, next actions, validation labels, and report export polish. See `frontend/RISK_INTELLIGENCE.md`.
 - Customer-facing assessment standards: predefined testing standards, scan preflight gates, standard checklist decisions, and report-ready process evidence. See `frontend/ASSESSMENT_STANDARDS.md`.
 - ISO 27001 Evidence Pack standard: creates technical vulnerability and application security evidence mapped to relevant ISO/IEC 27001:2022 Annex A control areas.
-- External tool evidence catalog and report import: maps tools such as Nmap, Nikto, Nessus, Burp Suite, OpenVAS, Recon-ng, Wireshark, and restricted manual tools into standards/report evidence; stored-scan imports persist into PostgreSQL findings plus source metadata. See `frontend/EXTERNAL_TOOL_EVIDENCE.md`.
+- External report import and compatibility catalog: imports structured reports from Nmap, Nikto, Nessus, OpenVAS/Greenbone, and Burp Suite into stored findings plus source metadata. Other tools remain compatibility/manual-evidence references only; they are not launched by the scan button. See `frontend/EXTERNAL_TOOL_EVIDENCE.md`.
 - Authenticated scans in the Chaos/rulescan engine via:
   - custom headers (`Cookie`, `Authorization`, API keys)
   - login flow automation with same-origin login URL, hidden field capture, cookies, success/failure checks
@@ -41,6 +41,7 @@ The goal is not to clone Acunetix one-to-one. The goal is a practical analyst wo
 - Only run active checks on systems you are authorized to test. The API enforces `authorized=true` for active/ZAP profiles.
 - Auth material is needed by the worker. `custom_headers` and `login_config` are not returned in public API responses, but they are stored server-side for queued jobs. Encrypt credential material before real multi-user production.
 - ZAP does not yet apply RuleScan `customHeaders` or `login` config. Use the Chaos/rulescan engine for authenticated scans.
+- Browser-assisted discovery is best-effort and optional. It requires Node.js plus Playwright/Chromium on the backend or worker host; without that, Deep DAST falls back to the HTTP crawler and JS route mining.
 - `scanner.rs` is still a large monolith. Refactor into crawler/scope/http/evidence/check modules before adding many more rule families.
 - Target safety blocks private/loopback/link-local/multicast targets unless `RULESCAN_ALLOW_PRIVATE_TARGETS=true`, but the next hardening step is a central scope policy used by every crawl, redirect, login, and active probe request.
 
@@ -87,6 +88,21 @@ $env:DATABASE_URL='postgres://rulescan:rulescan@127.0.0.1:15432/rulescan'
 $env:REDIS_URL='redis://127.0.0.1:6379'
 $env:RULESCAN_INTERNAL_TOKEN='dev-internal-token'
 cargo run --manifest-path worker/Cargo.toml
+```
+
+Optional browser-assisted discovery for Deep DAST:
+
+```powershell
+npm install --save-dev playwright
+npx playwright install chromium
+$env:RULESCAN_BROWSER_DISCOVERY='true'
+$env:RULESCAN_BROWSER_DISCOVERY_SCRIPT='scripts/browser-discover.mjs'
+```
+
+Optional out-of-band callback confirmation for blind SSRF/XXE/command injection (`backend` serves the receiver itself, so no extra service is needed — only works against targets that can reach back to `127.0.0.1:5177`, e.g. a throwaway test app on the same machine):
+
+```powershell
+$env:RULESCAN_OOB_BASE_URL='http://127.0.0.1:5177'
 ```
 
 Run the frontend in another terminal:
@@ -203,6 +219,7 @@ Scan profiles:
 - `passive`: 20 URL cap, passive checks only.
 - `standard` / `quick`: 50 URL cap, passive checks only.
 - `active` / `full`: 25 URL cap, Chaos active probes. Requires `authorized=true`.
+- `deep-chaos` / `deep-dast`: 150 URL cap, Chaos active probes plus broader route discovery. When Playwright is available, it also renders initial pages and feeds same-origin SPA/network routes back into the Chaos crawler. Requires `authorized=true`.
 - `zap` / `deep`: 150 URL cap, OWASP ZAP spider/ascan. Requires `authorized=true`.
 - `custom`: no defaults; explicit `maxPages`, `activeChecks`, and `engine` drive behavior.
 
@@ -220,8 +237,33 @@ Explicit `maxPages`, `activeChecks`, and `engine` values override profile defaul
 - `RULESCAN_ALLOW_PRIVATE_TARGETS`: keep `false` for public deployments; set `true` only for isolated internal labs.
 - `RULESCAN_MAX_PAGES_CAP`, `RULESCAN_TIMEOUT_SECS`, `RULESCAN_MAX_BODY_BYTES`: scan guardrails.
 - `RULESCAN_MAX_SCAN_SECS`, `RULESCAN_ACTIVE_RULE_TIMEOUT_SECS`, `RULESCAN_STALE_JOB_SECS`, `RULESCAN_QUEUED_JOB_STALE_SECS`: job duration and stale-job guardrails.
+- `RULESCAN_BROWSER_DISCOVERY`: enables best-effort Playwright discovery for deep Chaos scans. Defaults to `true` for local processes and `false` in `compose.yaml` unless explicitly enabled.
+- `RULESCAN_BROWSER_DISCOVERY_COMMAND`, `RULESCAN_BROWSER_DISCOVERY_SCRIPT`: command and script used for browser discovery. Defaults to `node` and `scripts/browser-discover.mjs`.
+- `RULESCAN_BROWSER_DISCOVERY_TIMEOUT_SECS`, `RULESCAN_BROWSER_DISCOVERY_MAX_PAGES`, `RULESCAN_BROWSER_DISCOVERY_MAX_URLS`, `RULESCAN_BROWSER_DISCOVERY_MIN_SCAN_PAGES`: browser discovery guardrails.
 - `RULESCAN_WORKER_ENGINES`: comma-separated engines a worker may claim. In compose, `worker` claims `rulescan` jobs and `zap-worker` claims `zap` jobs.
 - `RULESCAN_ZAP_API_URL`, `RULESCAN_ZAP_API_KEY`, `RULESCAN_ZAP_MAX_MINUTES`: optional ZAP orchestration.
+- `RULESCAN_OOB_BASE_URL`: self-hosted out-of-band listener for confirmed (not just heuristic) blind SSRF/XXE/command-injection detection. `backend` serves the receiver itself at `/oob/cb/{token}` and `/oob/dtd/{token}` (public, unauthenticated — targets call back here) plus `/api/internal/oob/hits` (internal-token-protected — the scanner queries this). Unset disables the OOB probe variants entirely; existing in-band-only detection is unaffected either way. Must be reachable from whatever you *scan*, not just from the scanner: the compose default (`http://backend:5177`) only works against targets on the same docker network (e.g. a throwaway test app service). Point it at a real public URL once you put a domain in front of `backend` to use this against internet-facing targets — no code changes needed, just this one env var.
+- `RULESCAN_OOB_WAIT_SECS`: how long a scan waits after active checks finish for a pending OOB callback before giving up on it (default `5`). Bounds added scan latency; a callback that arrives after this window is simply missed, not a crash.
+- `RULESCAN_CREDENTIAL_RETENTION_DAYS`: how long a finished scan keeps its encrypted (or plaintext, if `RULESCAN_CREDENTIAL_KEY` is unset) login/header credentials before the worker nulls them out. Default `90`. `0` disables the purge and keeps credentials forever — not recommended once real client secrets are involved.
+- `RULESCAN_CREDENTIAL_PURGE_INTERVAL_SECS`: how often the worker checks for credentials past their retention window (default `3600`). Deliberately separate from `RULESCAN_WORKER_POLL_SECS`, which can run many times a second under load.
+- `RULESCAN_LOG_FORMAT`: set to `json` for structured, one-object-per-line logs (log-aggregator/`jq` friendly). Any other value (or unset) keeps human-readable text, the better default for local development.
+
+## Observability & Operations
+
+- **Structured logs**: set `RULESCAN_LOG_FORMAT=json` on `backend`/`worker` (both already read it the same way via `backend/src/logging.rs`). Every HTTP request gets an `x-request-id` (generated if the caller doesn't send one, echoed back in the response) attached to its tracing span, so all log lines for one request can be grepped/filtered together. Every scan job gets a `scan_id` span in the worker that covers the *entire* scan — including logs emitted deep inside the crawler/active-check internals, which don't otherwise know about the database scan id.
+- **`/metrics`**: Prometheus text-exposition format, internal-token-protected like the rest of `/api/*`. Exposes `rulescan_scans_total{status="queued|running|completed|failed|canceled"}` and `rulescan_findings_total{severity="critical|high|medium|low|info"}` as gauges. Scrape it the same way you'd call any other internal endpoint (`X-Rulescan-Internal-Token` header).
+- **Backup**: the only state that matters is the `postgres-data` Docker volume (everything — engagements, scan runs, findings, encrypted credentials, audit log) and your `.env` (specifically `RULESCAN_CREDENTIAL_KEY` — losing it makes every encrypted credential column permanently undecryptable, which fails those specific jobs loudly rather than silently, per `claim_next_job`, but still unrecoverable).
+  ```powershell
+  # Backup (run from the host; adjust container name if you changed the project name)
+  docker exec newfolder-postgres-1 pg_dump -U rulescan -d rulescan --format=custom --file=/tmp/rulescan.dump
+  docker cp newfolder-postgres-1:/tmp/rulescan.dump ./backups/rulescan-$(Get-Date -Format yyyyMMdd-HHmmss).dump
+
+  # Restore into a fresh (or emptied) database
+  docker cp ./backups/rulescan-20260709-120000.dump newfolder-postgres-1:/tmp/restore.dump
+  docker exec newfolder-postgres-1 pg_restore -U rulescan -d rulescan --clean --if-exists /tmp/restore.dump
+  ```
+  Restoring runs `sqlx::migrate!()` again on next `backend`/`worker` startup — safe, every migration is `IF NOT EXISTS`/idempotent. Test the restore path periodically against a scratch database, not just in theory: `docker compose down -v` deletes the volume irreversibly (see the note in this repo's own history where that happened mid-verification), so a backup you've never restored is not a backup you can trust.
+- **Credential retention**: see `RULESCAN_CREDENTIAL_RETENTION_DAYS` above — this is the operational half of the encryption-at-rest work; encryption alone doesn't bound how long client secrets sit in the database.
 
 ## Production Worker Lanes
 

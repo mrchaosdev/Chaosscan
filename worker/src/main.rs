@@ -1,15 +1,19 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::{anyhow, Context, Result};
 use rulescan_backend::{
     config::AppConfig,
     db::{Database, ScanJobRecord},
+    logging,
     rules::RuleSet,
     scanner::{scan_target_with_progress, ScanProgressEvent},
     zap::zap_scan_target,
 };
 use tokio::time::{sleep, timeout};
-use tracing_subscriber::EnvFilter;
+use tracing::Instrument;
 
 enum ScanOutcome<T> {
     Finished(T),
@@ -18,12 +22,7 @@ enum ScanOutcome<T> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,sqlx::postgres::notice=warn".into()),
-        )
-        .init();
+    logging::init("info,sqlx::postgres::notice=warn");
 
     let config = AppConfig::from_env();
     let rules = Arc::new(RuleSet::load(&config.rules_path)?);
@@ -61,9 +60,35 @@ async fn main() -> Result<()> {
         "RuleScan worker started"
     );
 
+    // Backdated so the first loop iteration is eligible to purge right away
+    // rather than waiting a full interval after a fresh worker restart.
+    let mut last_credential_purge =
+        Instant::now() - Duration::from_secs(config.credential_purge_interval_secs);
+
     loop {
         if let Err(error) = expire_stale_jobs(&db, &config).await {
             tracing::warn!(error = %error, "failed to expire stale jobs");
+        }
+
+        if config.credential_retention_days > 0
+            && last_credential_purge.elapsed()
+                >= Duration::from_secs(config.credential_purge_interval_secs)
+        {
+            last_credential_purge = Instant::now();
+            match db
+                .purge_expired_credentials(config.credential_retention_days)
+                .await
+            {
+                Ok(purged) if purged > 0 => tracing::info!(
+                    purged,
+                    retention_days = config.credential_retention_days,
+                    "purged expired scan credentials"
+                ),
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(error = %error, "failed to purge expired credentials")
+                }
+            }
         }
 
         match db
@@ -133,12 +158,19 @@ async fn process_job(
     };
 
     let cancel_future = wait_for_cancel(db.clone(), scan_id);
+    // Instrumenting here (rather than just passing `scan_id` to individual
+    // `tracing::info!` calls, as this function already does) means every
+    // log line emitted anywhere during the scan — including deep inside
+    // `scanner.rs`'s crawl/active-check internals, which have no notion of
+    // a database scan id — automatically carries `scan_id` via the span
+    // context, without threading it through every function signature.
     let run_future = async {
         tokio::select! {
             result = scan_future => ScanOutcome::Finished(result),
             _ = cancel_future => ScanOutcome::Canceled,
         }
-    };
+    }
+    .instrument(tracing::info_span!("scan", scan_id = %scan_id));
 
     match timeout(scan_limit, run_future).await {
         Ok(ScanOutcome::Canceled) => {

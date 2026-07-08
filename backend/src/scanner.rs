@@ -22,6 +22,7 @@ use crate::{
 
 mod active;
 mod auth;
+mod browser;
 mod budget;
 mod crawler;
 mod evidence;
@@ -31,10 +32,12 @@ mod scope;
 use active::{run_active_checks, ActiveCheckContext};
 pub use auth::LoginConfig;
 use auth::{authenticate_client, safe_username};
+use browser::{discover_browser_surface, should_run_browser_discovery};
 use budget::RequestBudget;
 use crawler::{
-    discover_asset_routes, discover_embedded_routes, discover_same_origin_links,
-    discover_seed_urls, fetch_page, normalize_url, should_crawl_url, FormProbe, PageSnapshot,
+    discover_asset_routes, discover_embedded_routes, discover_form_action_urls,
+    discover_same_origin_links, discover_seed_urls, fetch_page, normalize_url, should_crawl_url,
+    FormProbe, PageSnapshot,
 };
 use passive::{detect_tech_signals, discover_subdomains_via_crt, evaluate_passive_rules};
 pub use scope::{normalize_allowed_target, normalize_target};
@@ -144,6 +147,13 @@ pub struct ScanFinding {
     /// the pattern to follow).
     #[serde(default)]
     pub evidence_response: Option<String>,
+    /// Set only by OOB-capable checks (SSRF/XXE/command-injection) while a
+    /// callback confirmation is still pending. Never serialized — it's
+    /// resolved (confirmed and cleared, or the finding dropped entirely) by
+    /// `resolve_oob_findings` before a `ScanReport` is ever returned, so
+    /// callers never observe a finding with this set.
+    #[serde(default, skip_serializing)]
+    pub oob_token: Option<String>,
 }
 
 pub async fn scan_target(
@@ -188,6 +198,12 @@ where
         .build()
         .context("failed to build HTTP client")?;
 
+    // Where the authenticated session landed (e.g. a post-login dashboard),
+    // used below to seed the crawl queue — otherwise any page only reachable
+    // from there is invisible unless the scan target happens to point at it
+    // directly (a pre-existing limitation for every authenticated active
+    // check, not just this one).
+    let mut login_landing_url: Option<Url> = None;
     if let Some(login) = options.login.as_ref() {
         on_progress(ScanProgressEvent {
             phase: "authenticating".to_string(),
@@ -198,7 +214,9 @@ where
         })
         .await;
 
-        authenticate_client(&client, &base_url, login, config.max_body_bytes).await?;
+        login_landing_url = Some(
+            authenticate_client(&client, &base_url, login, config.max_body_bytes).await?,
+        );
 
         on_progress(ScanProgressEvent {
             phase: "authenticated".to_string(),
@@ -286,6 +304,9 @@ where
     {
         queue.push_back((seed, 0));
     }
+    if let Some(landing_url) = login_landing_url {
+        queue.push_back((normalize_url(landing_url), 0));
+    }
     let mut visited = HashSet::new();
     let mut seen_assets = HashSet::new();
     let mut pages = Vec::new();
@@ -296,6 +317,59 @@ where
     let mut form_actions: Vec<Url> = Vec::new();
     let mut form_probes: Vec<FormProbe> = Vec::new();
     let mut form_actions_seen: HashSet<String> = HashSet::new();
+
+    if should_run_browser_discovery(options.active_checks, options.max_pages, config) {
+        on_progress(ScanProgressEvent {
+            phase: "browser_discovery".to_string(),
+            percent: 3,
+            pages_seen: 0,
+            pages_total: options.max_pages,
+            message: "Rendering initial pages to discover SPA/network routes".to_string(),
+        })
+        .await;
+
+        let browser_surface = discover_browser_surface(
+            &base_url,
+            &options.custom_headers,
+            options.login.as_ref(),
+            config,
+        )
+        .await;
+        let mut queued = 0usize;
+        for url in browser_surface.urls {
+            if pages.len() + queue.len() >= options.max_pages {
+                break;
+            }
+            queue.push_back((url, 0));
+            queued += 1;
+        }
+        for form in browser_surface.forms {
+            if form.method.eq_ignore_ascii_case("post")
+                && form_actions_seen.insert(form.action_url.to_string())
+            {
+                form_actions.push(form.action_url.clone());
+            }
+            form_probes.push(FormProbe {
+                method: form.method,
+                action_url: form.action_url,
+                input_names: form.input_names,
+            });
+        }
+        let warning_suffix = browser_surface
+            .warnings
+            .first()
+            .map(|warning| format!(" ({warning})"))
+            .unwrap_or_default();
+        on_progress(ScanProgressEvent {
+            phase: "browser_discovery".to_string(),
+            percent: 5,
+            pages_seen: 0,
+            pages_total: options.max_pages,
+            message: format!("Browser discovery queued {queued} rendered route(s){warning_suffix}"),
+        })
+        .await;
+    }
+
     on_progress(ScanProgressEvent {
         phase: "crawling".to_string(),
         percent: 1,
@@ -390,6 +464,7 @@ where
 
         let mut discovered_links =
             discover_same_origin_links(&snapshot.body, &snapshot.url, &base_url);
+        discovered_links.extend(discover_form_action_urls(&snapshot, &base_url));
         discovered_links.extend(discover_embedded_routes(
             &snapshot.body,
             &snapshot.url,
@@ -531,8 +606,10 @@ where
             active_rule_timeout_secs: config.active_rule_timeout_secs,
             pages_total: options.max_pages,
             has_auth_context: !options.custom_headers.is_empty() || options.login.is_some(),
+            oob_base_url: config.oob_base_url.as_deref(),
         };
         findings.extend(run_active_checks(active_context, &mut on_progress).await);
+        resolve_oob_findings(&mut findings, config).await;
         on_progress(ScanProgressEvent {
             phase: "finalizing".to_string(),
             percent: 95,
@@ -607,7 +684,74 @@ fn finding(
         references: rule.references.clone(),
         evidence_request: None,
         evidence_response: None,
+        oob_token: None,
     }
+}
+
+/// Resolves every finding tagged with a pending `oob_token` (set by the
+/// SSRF/XXE/command-injection checks when they send a blind-confirmation
+/// probe): confirmed callbacks are upgraded to high confidence with real
+/// evidence and kept; everything else is dropped, since an unconfirmed
+/// "we sent a probe, nothing came back" finding is noise, not a result — the
+/// same philosophy the in-band-only versions of these checks already use
+/// (no signal match = no finding).
+async fn resolve_oob_findings(findings: &mut Vec<ScanFinding>, config: &AppConfig) {
+    let tokens: Vec<String> = findings.iter().filter_map(|f| f.oob_token.clone()).collect();
+    if tokens.is_empty() {
+        return;
+    }
+
+    let Some(base_url) = config.oob_base_url.as_deref() else {
+        findings.retain(|f| f.oob_token.is_none());
+        return;
+    };
+
+    tokio::time::sleep(Duration::from_secs(config.oob_wait_secs)).await;
+
+    let hits = fetch_oob_hits(base_url, &tokens, config.internal_token.as_deref())
+        .await
+        .unwrap_or_default();
+
+    findings.retain_mut(|finding| {
+        let Some(token) = finding.oob_token.take() else {
+            return true;
+        };
+        match hits.get(&token).and_then(|h| h.first()) {
+            Some(hit) => {
+                finding.confidence = "high".to_string();
+                finding.evidence.push_str(&format!(
+                    "\n\nOOB callback confirmed: {} {} from {} at {}",
+                    hit.method,
+                    hit.path,
+                    hit.source,
+                    hit.received_at.to_rfc3339()
+                ));
+                finding.evidence_response = Some(format!(
+                    "{} {}\nSource: {}\n{}\n\n{}",
+                    hit.method, hit.path, hit.source, hit.headers_summary, hit.body_sample
+                ));
+                true
+            }
+            None => false,
+        }
+    });
+}
+
+async fn fetch_oob_hits(
+    base_url: &str,
+    tokens: &[String],
+    internal_token: Option<&str>,
+) -> Option<HashMap<String, Vec<crate::oob::OobHit>>> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .ok()?;
+    let query_url = format!("{base_url}/api/internal/oob/hits?tokens={}", tokens.join(","));
+    let mut request = client.get(query_url);
+    if let Some(token) = internal_token {
+        request = request.header("x-rulescan-internal-token", token);
+    }
+    request.send().await.ok()?.json().await.ok()
 }
 
 fn finalize_findings(findings: &mut Vec<ScanFinding>) {

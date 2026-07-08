@@ -368,16 +368,38 @@ pub(super) fn discover_same_origin_links(body: &str, page_url: &Url, base_url: &
     links
 }
 
+pub(super) fn discover_form_action_urls(page: &PageSnapshot, base_url: &Url) -> Vec<Url> {
+    let mut urls = Vec::new();
+
+    for form in &page.forms {
+        if form.action.trim().is_empty() {
+            continue;
+        }
+        let Ok(action_url) = page.url.join(&form.action) else {
+            continue;
+        };
+        let action_url = normalize_url(action_url);
+        if same_origin(&action_url, base_url) && should_crawl_url(&action_url) {
+            urls.push(action_url);
+        }
+    }
+
+    dedupe_urls(urls)
+}
+
 pub(super) fn discover_embedded_routes(body: &str, page_url: &Url, base_url: &Url) -> Vec<Url> {
     let mut urls = Vec::new();
     let route_regex =
-        regex::Regex::new(r#"[\"']((?:https?://[^\"'\s<>]+)|(?:/[A-Za-z0-9._~!$&()*+,;=:@%/-]+(?:\?[^\"'\s<>]*)?))[\"']"#)
+        regex::Regex::new(r#"[\"'`]((?:https?://[^\"'`\s<>]+)|(?:/[A-Za-z0-9._~!$&()*+,;=:@%/-]+(?:\?[^\"'`\s<>]*)?)|(?:(?:\./|\../)?(?:api|v[0-9]+|admin|auth|login|signin|signup|users?|accounts?|customers?|orders?|invoices?|dashboard|settings|graphql|gql)[A-Za-z0-9._~!$&()*+,;=:@%/?#-]*))[\"'`]"#)
             .expect("valid regex");
 
     for captures in route_regex.captures_iter(body) {
         let Some(raw) = captures.get(1).map(|m| html_unescape(m.as_str())) else {
             continue;
         };
+        if !raw.starts_with('/') && !raw.starts_with("http") && !is_route_like_relative(&raw) {
+            continue;
+        }
         if let Some(url) = resolve_discovered_url(&raw, page_url, base_url) {
             urls.push(url);
             if urls.len() >= 80 {
@@ -387,6 +409,38 @@ pub(super) fn discover_embedded_routes(body: &str, page_url: &Url, base_url: &Ur
     }
 
     dedupe_urls(urls)
+}
+
+fn is_route_like_relative(value: &str) -> bool {
+    let trimmed = value.trim_start_matches("./").trim_start_matches("../");
+    let Some(first) = trimmed.split(['/', '?', '#']).next() else {
+        return false;
+    };
+    matches!(
+        first.to_ascii_lowercase().as_str(),
+        "api"
+            | "admin"
+            | "auth"
+            | "login"
+            | "signin"
+            | "signup"
+            | "user"
+            | "users"
+            | "account"
+            | "accounts"
+            | "customer"
+            | "customers"
+            | "order"
+            | "orders"
+            | "invoice"
+            | "invoices"
+            | "dashboard"
+            | "settings"
+            | "graphql"
+            | "gql"
+    ) || first.len() > 1
+        && first.starts_with('v')
+        && first[1..].chars().all(|ch| ch.is_ascii_digit())
 }
 
 pub(super) async fn discover_asset_routes(
@@ -630,5 +684,39 @@ mod normalize_url_tests {
     fn leaves_urls_without_query_or_duplicate_slashes_unchanged() {
         let url = Url::parse("https://example.com/plain/path").unwrap();
         assert_eq!(normalize_url(url.clone()), url);
+    }
+
+    #[test]
+    fn discovers_route_like_relative_strings_in_embedded_javascript() {
+        let base = Url::parse("https://example.com/app/page").unwrap();
+        let routes = discover_embedded_routes(
+            r#"<script>fetch("api/v1/orders?status=open"); window.location = `../admin/users`;</script>"#,
+            &base,
+            &Url::parse("https://example.com/").unwrap(),
+        );
+        let rendered = routes.iter().map(Url::as_str).collect::<Vec<_>>();
+        assert!(rendered.contains(&"https://example.com/app/api/v1/orders?status=open"));
+        assert!(rendered.contains(&"https://example.com/admin/users"));
+    }
+
+    #[test]
+    fn discovers_form_actions_as_crawl_candidates() {
+        let page_url = Url::parse("https://example.com/app/profile").unwrap();
+        let (title, links, forms, assets) = inspect_html(
+            r#"<title>T</title><form action="/account/settings" method="post"><input name="email"></form>"#,
+            &page_url,
+        );
+        let page = PageSnapshot {
+            url: page_url,
+            status: 200,
+            headers: HeaderMap::new(),
+            body: String::new(),
+            title,
+            links,
+            forms,
+            assets,
+        };
+        let routes = discover_form_action_urls(&page, &Url::parse("https://example.com/").unwrap());
+        assert_eq!(routes[0].as_str(), "https://example.com/account/settings");
     }
 }

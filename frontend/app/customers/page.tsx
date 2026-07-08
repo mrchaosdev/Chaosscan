@@ -12,31 +12,34 @@ const PAGE_SIZE = 20;
 export default function CustomersPage() {
   const router = useRouter();
   const [engagements, setEngagements]       = useState<EngagementSummary[]>([]);
+  const [total, setTotal]                   = useState(0);
   const [engagementsEnabled, setEngagementsEnabled] = useState(false);
   const [loading, setLoading]               = useState(true);
   const [error, setError]                   = useState("");
   const [page, setPage]                     = useState(1);
 
-  const load = useCallback(async (showLoading = true) => {
+  const load = useCallback(async (targetPage: number, showLoading = true) => {
     if (showLoading) setLoading(true);
     setError("");
     try {
-      const res     = await fetch("/api/engagements", { cache: "no-store" });
+      const res     = await fetch(`/api/engagements?page=${targetPage}&pageSize=${PAGE_SIZE}`, { cache: "no-store" });
       if (res.status === 401) return redirectToLogin();
       const payload = (await res.json().catch(() => ({}))) as {
         enabled?: boolean;
         engagements?: EngagementSummary[];
+        total?: number;
         error?: string;
         message?: string;
       };
       if (!res.ok) throw new Error(payload.error ?? payload.message ?? "Could not load jobs");
       setEngagementsEnabled(Boolean(payload.enabled));
       setEngagements(Array.isArray(payload.engagements) ? payload.engagements : []);
-      setPage(1);
+      setTotal(payload.total ?? 0);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load jobs");
       setEngagementsEnabled(false);
       setEngagements([]);
+      setTotal(0);
     } finally {
       setLoading(false);
     }
@@ -44,13 +47,13 @@ export default function CustomersPage() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void load(false);
+      void load(page, false);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [load]);
+  }, [load, page]);
 
-  const totalPages = Math.max(1, Math.ceil(engagements.length / PAGE_SIZE));
-  const pageItems  = engagements.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const pageItems  = engagements;
 
   function openCustomer(id: string) {
     router.push(`/customers/${id}`);
@@ -69,11 +72,11 @@ export default function CustomersPage() {
                 {error
                   ? "Could not load jobs"
                   : engagementsEnabled
-                    ? `${engagements.length} job(s) - page ${page} of ${totalPages}`
+                    ? `${total} job(s) - page ${page} of ${totalPages}`
                     : "Persistence unavailable"}
               </span>
             </div>
-            <button className="iconButton" onClick={() => void load()} title="Refresh" type="button">
+            <button className="iconButton" onClick={() => void load(page)} title="Refresh" type="button">
               <Globe2 size={17} aria-hidden="true" />
             </button>
           </div>
@@ -119,7 +122,7 @@ export default function CustomersPage() {
                 </button>
               ))}
 
-              {engagements.length === 0 && (
+              {total === 0 && (
                 <div className="mutedBlock">
                   No jobs yet. Start a scan and this page will group repeat scans by website.
                 </div>
@@ -128,7 +131,7 @@ export default function CustomersPage() {
               <Pagination
                 page={page}
                 totalPages={totalPages}
-                total={engagements.length}
+                total={total}
                 pageSize={PAGE_SIZE}
                 onChange={setPage}
               />

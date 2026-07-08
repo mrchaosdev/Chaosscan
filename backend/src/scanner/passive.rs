@@ -1,4 +1,4 @@
-use std::{collections::HashSet, time::Duration};
+﻿use std::{collections::HashSet, time::Duration};
 
 use reqwest::{header::SET_COOKIE, Client};
 use scraper::{Html, Selector};
@@ -674,6 +674,7 @@ fn check_jwt_storage_detect(page: &PageSnapshot, rule: &Rule, findings: &mut Vec
             for key in jwt_keys {
                 if snippet_lower.contains(key) {
                     findings.push(ScanFinding {
+                        oob_token: None,
                         id: rule.id.clone(),
                         title: rule.title.clone(),
                         severity: rule.severity.clone(),
@@ -722,6 +723,7 @@ fn check_csp_unsafe(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<ScanFin
                 || dir_value.ends_with(" *")
             {
                 findings.push(ScanFinding {
+                    oob_token: None,
                     id: rule.id.clone(),
                     title: rule.title.clone(),
                     severity: rule.severity.clone(),
@@ -746,6 +748,7 @@ fn check_csp_unsafe(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<ScanFin
     for (pattern, description) in dangerous {
         if csp_lower.contains(pattern) {
             findings.push(ScanFinding {
+                oob_token: None,
                 id: rule.id.clone(),
                 title: rule.title.clone(),
                 severity: rule.severity.clone(),
@@ -782,6 +785,7 @@ fn check_sri_missing(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<ScanFi
                 && el.value().attr("integrity").is_none()
             {
                 findings.push(ScanFinding {
+                    oob_token: None,
                     id: rule.id.clone(),
                     title: rule.title.clone(),
                     severity: rule.severity.clone(),
@@ -818,6 +822,7 @@ fn check_sourcemap_exposed(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<
             let map_url = &rest[..end];
             if !map_url.is_empty() {
                 findings.push(ScanFinding {
+                    oob_token: None,
                     id: rule.id.clone(),
                     title: rule.title.clone(),
                     severity: rule.severity.clone(),
@@ -853,6 +858,7 @@ fn check_debug_mode(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<ScanFin
     for (hdr, desc) in debug_headers {
         if let Some(val) = header_value(&page.headers, hdr) {
             findings.push(ScanFinding {
+                oob_token: None,
                 id: rule.id.clone(),
                 title: rule.title.clone(),
                 severity: rule.severity.clone(),
@@ -893,6 +899,7 @@ fn check_debug_mode(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<ScanFin
             let start = idx.saturating_sub(30);
             let end = (idx + 100).min(page.body.len());
             findings.push(ScanFinding {
+                oob_token: None,
                 id: rule.id.clone(),
                 title: rule.title.clone(),
                 severity: rule.severity.clone(),
@@ -918,6 +925,7 @@ fn check_cors_null_passive(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<
     let acao = header_value(&page.headers, "access-control-allow-origin").unwrap_or_default();
     if acao.trim().eq_ignore_ascii_case("null") {
         findings.push(ScanFinding {
+            oob_token: None,
             id: rule.id.clone(),
             title: rule.title.clone(),
             severity: rule.severity.clone(),
@@ -967,6 +975,7 @@ fn check_email_disclosure(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<S
         }
 
         findings.push(ScanFinding {
+            oob_token: None,
             id: rule.id.clone(),
             title: rule.title.clone(),
             severity: rule.severity.clone(),
@@ -1011,6 +1020,7 @@ fn check_internal_path_disclosure(
             let start = idx.saturating_sub(10);
             let end = (idx + 120).min(page.body.len());
             findings.push(ScanFinding {
+                oob_token: None,
                 id: rule.id.clone(),
                 title: rule.title.clone(),
                 severity: rule.severity.clone(),
@@ -1085,6 +1095,7 @@ fn check_sensitive_data_exposure(page: &PageSnapshot, rule: &Rule, findings: &mu
         };
 
         findings.push(ScanFinding {
+            oob_token: None,
             id: rule.id.clone(),
             title: rule.title.clone(),
             severity: rule.severity.clone(),

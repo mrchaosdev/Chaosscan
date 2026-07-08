@@ -19,6 +19,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=builder /workspace/backend/target/release/rulescan-backend /usr/local/bin/rulescan-backend
 COPY rules ./rules
+COPY scripts ./scripts
 
 ENV RULESCAN_BIND_ADDR=0.0.0.0:5177
 EXPOSE 5177

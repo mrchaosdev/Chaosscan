@@ -1,7 +1,7 @@
-use std::time::Duration;
+﻿use std::time::Duration;
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -71,6 +71,53 @@ pub(super) async fn health(State(state): State<AppState>) -> (StatusCode, Json<H
 
 pub(super) async fn get_rules(State(state): State<AppState>) -> Json<RuleSet> {
     Json((*state.rules).clone())
+}
+
+/// Prometheus text-exposition format (hand-rolled rather than pulling in a
+/// metrics crate — two aggregate queries is not enough surface area to
+/// justify a collection pipeline). Mounted under `api_routes`, so it
+/// requires `X-Rulescan-Internal-Token` the same as every other internal
+/// endpoint — a scrape target, not something to expose publicly.
+pub(super) async fn metrics(State(state): State<AppState>) -> Result<Response, ApiError> {
+    let mut body = String::new();
+    let Some(db) = &state.db else {
+        body.push_str("# persistence disabled, no metrics available\n");
+        return Ok((
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
+            body,
+        )
+            .into_response());
+    };
+
+    let snapshot = db.metrics_snapshot().await?;
+
+    body.push_str("# HELP rulescan_scans_total Scan runs by status\n");
+    body.push_str("# TYPE rulescan_scans_total gauge\n");
+    for (status, value) in [
+        ("queued", snapshot.queue.queued),
+        ("running", snapshot.queue.running),
+        ("completed", snapshot.queue.completed),
+        ("failed", snapshot.queue.failed),
+        ("canceled", snapshot.queue.canceled),
+    ] {
+        body.push_str(&format!("rulescan_scans_total{{status=\"{status}\"}} {value}\n"));
+    }
+
+    body.push_str("# HELP rulescan_findings_total Stored findings by severity\n");
+    body.push_str("# TYPE rulescan_findings_total gauge\n");
+    for (severity, count) in &snapshot.findings_by_severity {
+        body.push_str(&format!(
+            "rulescan_findings_total{{severity=\"{severity}\"}} {count}\n"
+        ));
+    }
+
+    Ok((
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
+        body,
+    )
+        .into_response())
 }
 
 pub(super) async fn create_scan_job(
@@ -207,18 +254,33 @@ pub(super) async fn cancel_scan(
     Ok(Json(load_stored_scan(&state, scan_id).await?))
 }
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ListEngagementsQuery {
+    page: Option<i64>,
+    page_size: Option<i64>,
+}
+
 pub(super) async fn list_engagements(
     State(state): State<AppState>,
+    Query(query): Query<ListEngagementsQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let Some(db) = &state.db else {
         return Ok(Json(
-            serde_json::json!({ "enabled": false, "engagements": [] }),
+            serde_json::json!({ "enabled": false, "engagements": [], "total": 0 }),
         ));
     };
 
+    let page = query.page.unwrap_or(1).max(1);
+    let page_size = query.page_size.unwrap_or(20).clamp(1, 100);
+    let offset = (page - 1) * page_size;
+
+    let (engagements, total) = db.list_engagements(page_size, offset).await?;
+
     Ok(Json(serde_json::json!({
         "enabled": true,
-        "engagements": db.list_engagements(50).await?
+        "engagements": engagements,
+        "total": total
     })))
 }
 
@@ -494,6 +556,11 @@ fn scan_profile_defaults(value: Option<&str>) -> Result<ScanProfileDefaults, Api
             max_pages: Some(25),
             active_checks: true,
         }),
+        "deep-chaos" | "deep_rulescan" | "deep-dast" => Ok(ScanProfileDefaults {
+            engine: Some("rulescan"),
+            max_pages: Some(150),
+            active_checks: true,
+        }),
         "zap" | "deep" => Ok(ScanProfileDefaults {
             engine: Some("zap"),
             max_pages: Some(150),
@@ -645,6 +712,7 @@ fn stored_to_report(report: StoredScanReport) -> ScanReport {
 
 fn stored_finding_to_core(finding: StoredScanFinding) -> crate::scanner::ScanFinding {
     crate::scanner::ScanFinding {
+        oob_token: None,
         id: finding.id,
         title: finding.title,
         severity: finding.severity,
@@ -765,7 +833,9 @@ fn render_markdown_report(report: &StoredScanReport) -> String {
         .findings
         .iter()
         .enumerate()
-        .filter(|(_, finding)| finding.evidence_request.is_some() || finding.evidence_response.is_some())
+        .filter(|(_, finding)| {
+            finding.evidence_request.is_some() || finding.evidence_response.is_some()
+        })
         .collect();
     if !evidence_entries.is_empty() {
         output.push_str("## Evidence Appendix\n\n");

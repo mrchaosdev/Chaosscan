@@ -4,6 +4,8 @@ pub mod config;
 pub mod crypto;
 pub mod db;
 pub mod error;
+pub mod logging;
+pub mod oob;
 pub mod rules;
 pub mod scanner;
 pub mod zap;

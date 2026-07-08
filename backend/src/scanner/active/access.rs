@@ -1,4 +1,4 @@
-use super::*;
+﻿use super::*;
 
 pub(super) async fn check_rate_limiting(
     client: &Client,
@@ -487,6 +487,7 @@ pub(super) async fn check_default_creds(
 
             if looks_success || body_success {
                 findings.push(ScanFinding {
+                    oob_token: None,
                     id: rule.id.clone(),
                     title: rule.title.clone(),
                     severity: rule.severity.clone(),
@@ -573,6 +574,7 @@ pub(super) async fn check_verb_tamper(
             // reachable; require some real content back.
             if alt_status == 200 && body_len > 20 {
                 findings.push(ScanFinding {
+                    oob_token: None,
                     id: rule.id.clone(),
                     title: rule.title.clone(),
                     severity: rule.severity.clone(),
@@ -685,6 +687,7 @@ pub(super) async fn check_path_auth_bypass(
             }
 
             findings.push(ScanFinding {
+                oob_token: None,
                 id: rule.id.clone(),
                 title: rule.title.clone(),
                 severity: rule.severity.clone(),
@@ -716,6 +719,7 @@ pub(super) async fn check_path_auth_bypass(
                 let snippet = &body[..cap];
                 if snippet.len() > 100 {
                     findings.push(ScanFinding {
+                        oob_token: None,
                         id: rule.id.clone(),
                         title: rule.title.clone(),
                         severity: rule.severity.clone(),
@@ -872,6 +876,7 @@ pub(super) async fn check_mass_assignment(
                     )
                 };
                 findings.push(ScanFinding {
+                    oob_token: None,
                     id: rule.id.clone(),
                     title: rule.title.clone(),
                     severity: rule.severity.clone(),
@@ -896,6 +901,7 @@ pub(super) async fn check_mass_assignment(
                     || body_lower.contains("\"admin\":true"))
             {
                 findings.push(ScanFinding {
+                    oob_token: None,
                     id: rule.id.clone(),
                     title: rule.title.clone(),
                     severity: rule.severity.clone(),
@@ -933,6 +939,7 @@ pub(super) async fn check_mass_assignment(
                 let check_status = check_resp.status().as_u16();
                 if check_status == 403 || check_status == 401 {
                     findings.push(ScanFinding {
+                        oob_token: None,
                         id: rule.id.clone(),
                         title: rule.title.clone(),
                         severity: rule.severity.clone(),

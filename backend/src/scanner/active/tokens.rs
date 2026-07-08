@@ -1,4 +1,4 @@
-use super::*;
+﻿use super::*;
 
 pub(super) async fn check_jwt_weak(
     client: &Client,
@@ -83,6 +83,7 @@ pub(super) async fn check_jwt_weak(
                     // Success means server accepted a signature-less JWT
                     if status == 200 {
                         findings.push(ScanFinding {
+                            oob_token: None,
                             id: rule.id.clone(),
                             title: rule.title.clone(),
                             severity: rule.severity.clone(),
@@ -158,6 +159,7 @@ pub(super) async fn check_jwt_weak(
         for secret in &weak_secrets {
             if verify_hs256(signing_input.as_bytes(), expected_sig, secret.as_bytes()) {
                 findings.push(ScanFinding {
+                    oob_token: None,
                     id: rule.id.clone(),
                     title: rule.title.clone(),
                     severity: rule.severity.clone(),
@@ -343,6 +345,7 @@ pub(super) async fn check_jwt_role_tamper(
 
             if status == 200 && (content_grew || new_admin_content) {
                 findings.push(ScanFinding {
+                    oob_token: None,
                     id: rule.id.clone(),
                     title: rule.title.clone(),
                     severity: rule.severity.clone(),

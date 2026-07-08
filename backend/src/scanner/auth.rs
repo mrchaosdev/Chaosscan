@@ -45,12 +45,18 @@ fn default_password_field() -> String {
     "password".to_string()
 }
 
+/// Returns the URL the session landed on after a successful login (the
+/// verified `successUrl`'s post-redirect location if one was configured,
+/// otherwise wherever the login request itself redirected to) — callers use
+/// this to seed the crawl queue with the authenticated landing page, since
+/// content only reachable from there (e.g. a dashboard) is otherwise
+/// invisible unless the scan target happens to point at it directly.
 pub(super) async fn authenticate_client(
     client: &Client,
     base_url: &Url,
     login: &LoginConfig,
     max_body_bytes: usize,
-) -> Result<()> {
+) -> Result<Url> {
     let login_url = resolve_same_origin_config_url(base_url, &login.login_url, "loginUrl")?;
     let username_field = login.username_field.trim();
     let password_field = login.password_field.trim();
@@ -120,12 +126,11 @@ pub(super) async fn authenticate_client(
         .map(str::trim)
         .filter(|value| !value.is_empty())
     {
-        verify_authenticated_url(client, base_url, success_url, login, max_body_bytes).await?;
-        return Ok(());
+        return verify_authenticated_url(client, base_url, success_url, login, max_body_bytes).await;
     }
 
     if login_response_is_success(login, &login_url, &final_url, &headers, &body) {
-        Ok(())
+        Ok(final_url)
     } else {
         bail!(
             "login did not establish a clear authenticated session for {}",
@@ -157,7 +162,7 @@ async fn verify_authenticated_url(
     success_url: &str,
     login: &LoginConfig,
     max_body_bytes: usize,
-) -> Result<()> {
+) -> Result<Url> {
     let url = resolve_same_origin_config_url(base_url, success_url, "successUrl")?;
     let response = client
         .get(url.clone())
@@ -187,7 +192,7 @@ async fn verify_authenticated_url(
         }
     }
 
-    Ok(())
+    Ok(final_url)
 }
 
 fn resolve_same_origin_config_url(base_url: &Url, value: &str, field_name: &str) -> Result<Url> {

@@ -21,11 +21,40 @@ pub struct AppConfig {
     pub worker_engines: Vec<String>,
     pub stale_job_secs: i64,
     pub queued_job_stale_secs: i64,
+    /// How long finished scan runs keep their encrypted/plaintext credential
+    /// columns before the worker nulls them out. `0` disables the purge
+    /// (keep credentials forever) — not recommended once real client
+    /// secrets are in play.
+    pub credential_retention_days: i64,
+    /// How often the worker checks for credentials past their retention
+    /// window. Deliberately separate from `worker_poll_secs`, which can run
+    /// many times per second under load — this is a maintenance sweep, not
+    /// a per-poll check.
+    pub credential_purge_interval_secs: u64,
     pub max_scan_secs: u64,
     pub active_rule_timeout_secs: u64,
+    pub browser_discovery_enabled: bool,
+    pub browser_discovery_command: String,
+    pub browser_discovery_script: String,
+    pub browser_discovery_timeout_secs: u64,
+    pub browser_discovery_max_pages: usize,
+    pub browser_discovery_max_urls: usize,
+    pub browser_discovery_min_pages: usize,
     pub zap_api_url: Option<String>,
     pub zap_api_key: Option<String>,
     pub zap_max_minutes: u64,
+    /// Base URL this process (or whatever sits in front of it once a public
+    /// domain is added) is reachable at for out-of-band callback confirmation
+    /// of blind SSRF/XXE/command-injection. Must be reachable from the
+    /// *scan target*, not just from the scanner. `None` disables the OOB
+    /// probe variants entirely — existing in-band-only detection is
+    /// unaffected either way.
+    pub oob_base_url: Option<String>,
+    /// How long a scan waits after active checks finish for OOB-tagged
+    /// findings to receive a callback before finalizing results. Bounds
+    /// added scan latency; a callback that arrives after this window is
+    /// simply missed (the tentative finding is dropped), not a crash.
+    pub oob_wait_secs: u64,
     pub cors_allowed_origins: Vec<String>,
     pub allow_private_targets: bool,
     /// Secret token required in X-Rulescan-Internal-Token header.
@@ -61,8 +90,26 @@ impl AppConfig {
                 .collect(),
             stale_job_secs: env_i64("RULESCAN_STALE_JOB_SECS", 900),
             queued_job_stale_secs: env_i64("RULESCAN_QUEUED_JOB_STALE_SECS", 1800),
+            credential_retention_days: env_i64("RULESCAN_CREDENTIAL_RETENTION_DAYS", 90),
+            credential_purge_interval_secs: env_u64("RULESCAN_CREDENTIAL_PURGE_INTERVAL_SECS", 3600),
             max_scan_secs: env_u64("RULESCAN_MAX_SCAN_SECS", 1800),
             active_rule_timeout_secs: env_u64("RULESCAN_ACTIVE_RULE_TIMEOUT_SECS", 20),
+            browser_discovery_enabled: env_bool("RULESCAN_BROWSER_DISCOVERY", true),
+            browser_discovery_command: env::var("RULESCAN_BROWSER_DISCOVERY_COMMAND")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "node".to_string()),
+            browser_discovery_script: env::var("RULESCAN_BROWSER_DISCOVERY_SCRIPT")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "scripts/browser-discover.mjs".to_string()),
+            browser_discovery_timeout_secs: env_u64("RULESCAN_BROWSER_DISCOVERY_TIMEOUT_SECS", 30),
+            browser_discovery_max_pages: env_usize("RULESCAN_BROWSER_DISCOVERY_MAX_PAGES", 12),
+            browser_discovery_max_urls: env_usize("RULESCAN_BROWSER_DISCOVERY_MAX_URLS", 180),
+            browser_discovery_min_pages: env_usize(
+                "RULESCAN_BROWSER_DISCOVERY_MIN_SCAN_PAGES",
+                100,
+            ),
             zap_api_url: env::var("RULESCAN_ZAP_API_URL")
                 .ok()
                 .filter(|value| !value.is_empty()),
@@ -70,6 +117,11 @@ impl AppConfig {
                 .ok()
                 .filter(|value| !value.is_empty()),
             zap_max_minutes: env_u64("RULESCAN_ZAP_MAX_MINUTES", 60),
+            oob_base_url: env::var("RULESCAN_OOB_BASE_URL")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .map(|value| value.trim_end_matches('/').to_string()),
+            oob_wait_secs: env_u64("RULESCAN_OOB_WAIT_SECS", 5),
             cors_allowed_origins: env_list(
                 "RULESCAN_CORS_ORIGINS",
                 &["http://localhost:3000", "http://127.0.0.1:3000"],

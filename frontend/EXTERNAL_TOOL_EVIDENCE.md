@@ -3,8 +3,10 @@
 This document explains the external tool evidence catalog added to Chaos.
 
 The catalog turns common security tools into structured assessment evidence
-sources. It does **not** execute these tools yet. Execution requires a hardened
-runner, per-tool guardrails, customer authorization, and audit logging.
+sources. It does **not** execute these tools yet. The main scan button runs only
+the Chaos/rulescan engine or the configured OWASP ZAP engine. Execution for
+other tools requires a hardened runner, per-tool guardrails, customer
+authorization, and audit logging.
 
 ## Purpose
 
@@ -19,7 +21,7 @@ The current implementation provides:
 - automation classification
 - standard mapping
 - ISO/control hints
-- dashboard evidence-source panel
+- dashboard report-import panel and collapsed compatibility catalog
 - HTML/Markdown report sections
 - report import for selected tools
 - PostgreSQL persistence when importing into a stored scan
@@ -79,6 +81,11 @@ Implemented now:
 | John the Ripper | Restricted manual evidence only; no execution. |
 | THC Hydra | Restricted manual evidence only; no execution. |
 | Hping3 | Restricted manual evidence only; no execution. |
+
+The upload control intentionally exposes only structured report formats today:
+Nmap, Nikto, Nessus, OpenVAS/Greenbone, and Burp Suite. Manual parsing remains
+available in code as a fallback for compatible text uploads, but restricted
+tools should not be presented as one-click scan choices.
 
 Manual evidence line format:
 
@@ -217,11 +224,11 @@ authorization-window metadata, and API/runner source types.
 
 1. Open `/`.
 2. Change `Testing Standard`.
-3. Confirm the `External Evidence Sources` panel updates.
+3. Confirm the `Report Import` panel and collapsed compatibility catalog update.
 4. Select `ISO 27001 Evidence Pack`.
 5. Confirm the panel includes Nmap, Nessus/OpenVAS, Burp Suite, Nikto, and other
    mapped tools.
 6. Load a stored scan, upload a supported external report, refresh the page, and
    confirm imported findings remain present in the scan.
-7. Export HTML/Markdown and confirm the `External Evidence Sources` section is
-   present.
+7. Export HTML/Markdown and confirm imported evidence appears only when an
+   external report has actually been uploaded.

@@ -408,6 +408,8 @@ pub(super) async fn check_stored_xss(
 
             // Check POST response itself + redirect destination
             let final_url = resp.url().clone();
+            let post_status = resp.status().as_u16();
+            let post_headers = resp.headers().clone();
             let Ok(bytes) = resp.bytes().await else {
                 continue;
             };
@@ -426,6 +428,10 @@ pub(super) async fn check_stored_xss(
                         "Stored XSS: payload via '{field}' reflected unescaped in POST response"
                     ),
                 ));
+                if let Some(f) = findings.last_mut() {
+                    f.evidence_request = Some(format_probe_request("POST", target, Some(&xss_val)));
+                    f.evidence_response = Some(format_probe_response(post_status, &post_headers, &post_body, 2000));
+                }
                 break 'targets;
             }
 
@@ -434,6 +440,8 @@ pub(super) async fn check_stored_xss(
                 let Ok(rr) = client.get(final_url.clone()).send().await else {
                     continue;
                 };
+                let redirect_status = rr.status().as_u16();
+                let redirect_headers = rr.headers().clone();
                 let Ok(rb) = rr.bytes().await else { continue };
                 let redirect_body = String::from_utf8_lossy(&rb[..rb.len().min(max_body_bytes)]);
                 if redirect_body.contains(raw_lt.as_str())
@@ -443,6 +451,10 @@ pub(super) async fn check_stored_xss(
                         rule, &final_url, Some(format!("field={field} submitted to {target}")), "active probe",
                         format!("Stored XSS: payload via '{field}' appeared unescaped on redirect destination"),
                     ));
+                    if let Some(f) = findings.last_mut() {
+                        f.evidence_request = Some(format_probe_request("GET", &final_url, None));
+                        f.evidence_response = Some(format_probe_response(redirect_status, &redirect_headers, &redirect_body, 2000));
+                    }
                     break 'targets;
                 }
             }
@@ -452,6 +464,8 @@ pub(super) async fn check_stored_xss(
                 let Ok(pr) = client.get(page_url.clone()).send().await else {
                     continue;
                 };
+                let page_status = pr.status().as_u16();
+                let page_headers = pr.headers().clone();
                 let Ok(pb) = pr.bytes().await else { continue };
                 let page_body = String::from_utf8_lossy(&pb[..pb.len().min(max_body_bytes)]);
                 if page_body.contains(raw_lt.as_str()) && !page_body.contains(safe_lt.as_str()) {
@@ -464,6 +478,10 @@ pub(super) async fn check_stored_xss(
                             "Stored XSS: payload via '{field}' appeared unescaped on {page_url}"
                         ),
                     ));
+                    if let Some(f) = findings.last_mut() {
+                        f.evidence_request = Some(format_probe_request("GET", page_url, None));
+                        f.evidence_response = Some(format_probe_response(page_status, &page_headers, &page_body, 2000));
+                    }
                     break 'targets;
                 }
             }

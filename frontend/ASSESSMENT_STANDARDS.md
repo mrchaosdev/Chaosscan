@@ -100,6 +100,25 @@ More explicit OWASP-style web DAST workflow.
 - requires authorization metadata
 - requires scope hosts
 
+### Deep DAST
+
+Broader Chaos active coverage for targets where the analyst wants deeper route
+coverage without switching to ZAP.
+
+- Chaos engine
+- active checks
+- 150 URL cap
+- requires authorization metadata
+- requires scope hosts
+- uses route mining from links, form actions, sitemap/robots, OpenAPI schemas,
+  embedded JavaScript/API strings, and optional Playwright browser-assisted
+  route discovery when the backend/worker host has browser discovery enabled
+
+The browser step is best-effort and side-effect cautious: it renders and
+navigates same-origin GET routes, records DOM/network/form-action URLs, then
+feeds those URLs back into the Chaos crawler and active checks. If Playwright is
+not installed, Deep DAST falls back to the HTTP crawler and static route mining.
+
 ### Authenticated Workflow
 
 For session-aware/customer portal testing.

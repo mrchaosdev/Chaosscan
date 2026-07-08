@@ -6,6 +6,7 @@ export type AssessmentStandardId =
   | "client_acceptance"
   | "iso27001_evidence"
   | "owasp_dast"
+  | "deep_dast"
   | "authenticated_workflow"
   | "release_gate";
 
@@ -158,6 +159,21 @@ export const ASSESSMENT_STANDARDS: AssessmentStandard[] = [
       authMaterial: false,
       noCriticalHigh: false,
       minPages: 75
+    }
+  },
+  {
+    id: "deep_dast",
+    label: "Deep DAST",
+    shortLabel: "Deep",
+    summary: "Broader Chaos active coverage for deeper crawl, route mining, API schema discovery, and evidence-backed probes.",
+    defaults: { maxPages: 150, activeChecks: true, engine: "rulescan", authorized: true },
+    requirements: {
+      authorization: true,
+      authorizedBy: true,
+      scopeHosts: true,
+      authMaterial: false,
+      noCriticalHigh: false,
+      minPages: 150
     }
   },
   {

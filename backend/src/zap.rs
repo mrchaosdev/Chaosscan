@@ -1,4 +1,4 @@
-use std::{collections::HashSet, future::Future, time::Duration};
+﻿use std::{collections::HashSet, future::Future, time::Duration};
 
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
@@ -377,6 +377,7 @@ fn zap_alert_to_finding(alert: ZapAlert) -> ScanFinding {
     };
 
     ScanFinding {
+        oob_token: None,
         id: if alert.plugin_id.is_empty() {
             "zap-alert".to_string()
         } else {

@@ -1,4 +1,4 @@
-use super::*;
+﻿use super::*;
 
 pub(super) async fn check_well_known_exposures(
     client: &Client,
@@ -600,6 +600,7 @@ pub(super) async fn check_backup_files(
             let snippet = &body[..cap];
             if snippet.len() > 50 && !snippet.to_lowercase().contains("<html") {
                 findings.push(ScanFinding {
+                    oob_token: None,
                     id: rule.id.clone(),
                     title: rule.title.clone(),
                     severity: rule.severity.clone(),
@@ -637,6 +638,7 @@ pub(super) async fn check_backup_files(
             let snippet = &body[..cap];
             if snippet.len() > 30 {
                 findings.push(ScanFinding {
+                    oob_token: None,
                     id: rule.id.clone(),
                     title: rule.title.clone(),
                     severity: rule.severity.clone(),
@@ -698,6 +700,7 @@ pub(super) async fn check_cors_null_active(
         if acao.trim() == "null" {
             let body = response_text(resp, 2000).await;
             findings.push(ScanFinding {
+                oob_token: None,
                 id: rule.id.clone(),
                 title: rule.title.clone(),
                 severity: rule.severity.clone(),
@@ -747,6 +750,7 @@ pub(super) async fn check_http_smuggling(
 
     if body.contains("rulescan-smuggle-probe") {
         findings.push(ScanFinding {
+            oob_token: None,
             id: rule.id.clone(),
             title: rule.title.clone(),
             severity: rule.severity.clone(),

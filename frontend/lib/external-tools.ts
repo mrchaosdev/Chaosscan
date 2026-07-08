@@ -29,7 +29,7 @@ export const EXTERNAL_TOOL_CATALOG: ExternalTool[] = [
     automation: "connector_candidate",
     risk: "medium",
     evidence: ["web server misconfiguration", "default files", "security header gaps", "risky versions"],
-    standards: ["baseline_hygiene", "client_acceptance", "iso27001_evidence", "owasp_dast", "release_gate"],
+    standards: ["baseline_hygiene", "client_acceptance", "iso27001_evidence", "owasp_dast", "deep_dast", "release_gate"],
     controlHints: ["A.8.8", "A.8.9", "A.8.29"],
     guardrail: "Run only against authorized web targets and rate-limit noisy checks."
   },
@@ -65,7 +65,7 @@ export const EXTERNAL_TOOL_CATALOG: ExternalTool[] = [
     automation: "connector_candidate",
     risk: "medium",
     evidence: ["open ports", "service versions", "network exposure", "NSE findings"],
-    standards: ["baseline_hygiene", "client_acceptance", "iso27001_evidence", "release_gate"],
+    standards: ["baseline_hygiene", "client_acceptance", "iso27001_evidence", "deep_dast", "release_gate"],
     controlHints: ["A.8.8", "A.8.9", "A.8.20", "A.8.29"],
     guardrail: "Require in-scope hosts and conservative timing by default."
   },
@@ -77,7 +77,7 @@ export const EXTERNAL_TOOL_CATALOG: ExternalTool[] = [
     automation: "connector_candidate",
     risk: "medium",
     evidence: ["CVE findings", "patch gaps", "configuration issues", "severity trend"],
-    standards: ["client_acceptance", "iso27001_evidence", "release_gate"],
+    standards: ["client_acceptance", "iso27001_evidence", "deep_dast", "release_gate"],
     controlHints: ["A.8.8", "A.8.9", "A.8.29"],
     guardrail: "Prefer API import or report upload; align scan policy with customer maintenance windows."
   },
@@ -89,7 +89,7 @@ export const EXTERNAL_TOOL_CATALOG: ExternalTool[] = [
     automation: "manual_evidence",
     risk: "medium",
     evidence: ["manual proof", "request/response evidence", "authenticated workflow testing", "web vulnerability findings"],
-    standards: ["client_acceptance", "iso27001_evidence", "owasp_dast", "authenticated_workflow", "release_gate"],
+    standards: ["client_acceptance", "iso27001_evidence", "owasp_dast", "deep_dast", "authenticated_workflow", "release_gate"],
     controlHints: ["A.8.8", "A.8.26", "A.8.28", "A.8.29"],
     guardrail: "Keep manual operator control; redact cookies, tokens, and customer data before sharing reports."
   },
@@ -101,7 +101,7 @@ export const EXTERNAL_TOOL_CATALOG: ExternalTool[] = [
     automation: "connector_candidate",
     risk: "medium",
     evidence: ["CVE findings", "network vulnerability inventory", "configuration issues"],
-    standards: ["client_acceptance", "iso27001_evidence", "release_gate"],
+    standards: ["client_acceptance", "iso27001_evidence", "deep_dast", "release_gate"],
     controlHints: ["A.8.8", "A.8.9", "A.8.29"],
     guardrail: "Prefer authenticated internal scans only when the customer approves credentials and schedule."
   },

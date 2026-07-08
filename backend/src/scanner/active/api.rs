@@ -1,4 +1,4 @@
-use super::*;
+﻿use super::*;
 
 pub(super) async fn check_graphql(
     client: &Client,
@@ -56,6 +56,7 @@ pub(super) async fn check_graphql(
             && body.contains("queryType")
         {
             findings.push(ScanFinding {
+                oob_token: None,
                 id: rule.id.clone(),
                 title: rule.title.clone(),
                 severity: rule.severity.clone(),
@@ -99,6 +100,7 @@ pub(super) async fn check_graphql(
             let probe_body = probe_resp.text().await.unwrap_or_default();
             if probe_body.contains("\"__typename\"") || probe_body.contains("\"data\"") {
                 findings.push(ScanFinding {
+                    oob_token: None,
                     id: rule.id.clone(),
                     title: rule.title.clone(),
                     severity: rule.severity.clone(),
@@ -125,6 +127,82 @@ pub(super) async fn check_graphql(
     }
 
     findings
+}
+
+pub(super) async fn check_openapi_schema(
+    client: &Client,
+    base_url: &Url,
+    rule: &Rule,
+    max_body_bytes: usize,
+) -> Vec<ScanFinding> {
+    let schema_paths = [
+        "/openapi.json",
+        "/swagger.json",
+        "/api-docs",
+        "/api/docs",
+        "/v3/api-docs",
+        "/swagger/v1/swagger.json",
+        "/swagger/v2/swagger.json",
+        "/swagger-ui/swagger.json",
+    ];
+
+    for path in schema_paths {
+        let Ok(url) = base_url.join(path) else {
+            continue;
+        };
+        let Ok(resp) = client.get(url.clone()).send().await else {
+            continue;
+        };
+        let status = resp.status().as_u16();
+        if status == 404 || status == 410 {
+            continue;
+        }
+        let headers = resp.headers().clone();
+        let body = response_text(resp, max_body_bytes.min(1_500_000)).await;
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else {
+            continue;
+        };
+
+        let path_count = value
+            .get("paths")
+            .and_then(|paths| paths.as_object())
+            .map(|paths| paths.len())
+            .unwrap_or(0);
+        let has_openapi_marker = value.get("openapi").is_some()
+            || value.get("swagger").is_some()
+            || value
+                .get("info")
+                .and_then(|info| info.as_object())
+                .is_some();
+
+        if status < 400 && has_openapi_marker && path_count > 0 {
+            let examples = value
+                .get("paths")
+                .and_then(|paths| paths.as_object())
+                .map(|paths| paths.keys().take(8).cloned().collect::<Vec<_>>().join(", "))
+                .unwrap_or_else(|| "n/a".to_string());
+
+            return vec![ScanFinding {
+                oob_token: None,
+                id: rule.id.clone(),
+                title: rule.title.clone(),
+                severity: rule.severity.clone(),
+                confidence: "high".to_string(),
+                url: url.to_string(),
+                parameter: None,
+                location: path.to_string(),
+                evidence: format!(
+                    "Public OpenAPI/Swagger schema exposed at {path}; {path_count} documented API path(s) visible. Examples: {examples}"
+                ),
+                remediation: rule.remediation.clone(),
+                references: rule.references.clone(),
+                evidence_request: Some(format_probe_request("GET", &url, None)),
+                evidence_response: Some(format_probe_response(status, &headers, &body, 3000)),
+            }];
+        }
+    }
+
+    Vec::new()
 }
 
 // ---

@@ -22,6 +22,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=builder /workspace/worker/target/release/rulescan-worker /usr/local/bin/rulescan-worker
 COPY rules ./rules
+COPY scripts ./scripts
 
 ENV RULESCAN_RULES_PATH=/app/rules/baseline.json
 

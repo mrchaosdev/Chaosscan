@@ -1,16 +1,10 @@
 use std::{env, sync::Arc};
 
-use rulescan_backend::{api::AppState, config::AppConfig, db::Database, rules::RuleSet};
-use tracing_subscriber::EnvFilter;
+use rulescan_backend::{api::AppState, config::AppConfig, db::Database, logging, rules::RuleSet};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,tower_http=info,sqlx::postgres::notice=warn".into()),
-        )
-        .init();
+    logging::init("info,tower_http=info,sqlx::postgres::notice=warn");
 
     let args = env::args().skip(1).collect::<Vec<_>>();
     let config = AppConfig::from_env();
@@ -40,6 +34,10 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
 
     tracing::info!(bind_addr = %bind_addr, "RuleScan Rust backend started");
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }

@@ -187,7 +187,8 @@ button {
   overflow-y: auto;
   background: var(--rail);
   color: #f8fafc;
-  padding: 18px 14px;
+  padding: 18px 16px;
+  border-right: 1px solid var(--line);
 }
 
 .brandBlock,
@@ -208,6 +209,9 @@ button {
 .brandBlock {
   gap: 11px;
   min-height: 44px;
+  padding-bottom: 18px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .brandIcon {
@@ -235,44 +239,65 @@ button {
 }
 
 .brandBlock strong {
-  line-height: 1.1;
+  line-height: 1.2;
+  font-size: 15px;
+  letter-spacing: -0.1px;
 }
 
 .brandBlock span,
 .railStatus span {
-  color: #adbac8;
-  font-size: 12px;
+  color: #8b9bab;
+  font-size: 11px;
+  letter-spacing: 0.3px;
+  margin-top: 1px;
 }
 
 .railNav {
   display: grid;
-  gap: 4px;
-  margin-top: 28px;
+  gap: 3px;
+  margin-top: 6px;
 }
 
+/* Fixed sidebar item: base state + hover/active + the shadcn-style left
+   accent bar on `.active`, all in one place (previously split across two
+   non-adjacent blocks in this file). */
 .railItem {
+  position: relative;
   gap: 10px;
   min-height: 38px;
   border-radius: 6px;
   padding: 0 10px;
-  color: #cad5e2;
-  font-size: 14px;
-  font-weight: 750;
+  color: #b7c2ce;
+  font-size: 13.5px;
+  font-weight: 600;
   background: transparent;
   cursor: pointer;
   text-align: left;
   width: 100%;
   text-decoration: none;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 .railItem:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.06);
   color: #f0f4f8;
 }
 
 .railItem.active {
   background: var(--rail-soft);
   color: white;
+  font-weight: 650;
+}
+
+.railItem.active::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
 }
 
 a.railItem {
@@ -283,7 +308,10 @@ a.railItem {
 .railBottom {
   display: flex;
   flex-direction: column;
+  gap: 6px;
   margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .railFooter {
@@ -1256,6 +1284,10 @@ a.railItem {
   margin: 0 0 12px;
 }
 
+.evidenceImportPanel {
+  grid-template-columns: minmax(260px, 0.82fr) minmax(320px, 1.18fr);
+}
+
 .toolEvidenceIntro,
 .toolEvidenceGrid {
   border: 1px solid var(--line);
@@ -1362,6 +1394,38 @@ a.railItem {
   background: var(--panel);
   box-shadow: var(--shadow-sm);
   padding: 10px;
+}
+
+.evidenceImportPanel > .toolEvidenceGrid {
+  display: none;
+}
+
+.evidenceImportPanel .externalImportBox {
+  grid-column: auto;
+}
+
+.toolEvidenceCatalog {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+
+.toolEvidenceCatalog summary {
+  cursor: pointer;
+  padding: 10px 14px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.toolEvidenceCatalog .toolEvidenceGrid {
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .externalImportHead {
@@ -2201,10 +2265,33 @@ code {
   min-height: 280px;
   place-items: center;
   gap: 8px;
+  padding: 24px;
+  text-align: center;
 }
 
 .emptyState.success {
   color: var(--low);
+}
+
+.emptyState strong {
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.emptyState.success strong {
+  color: var(--low);
+}
+
+.emptyState span,
+.emptyState em {
+  max-width: 520px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.emptyState em {
+  font-style: normal;
 }
 
 .stateDot.running,
@@ -3017,7 +3104,6 @@ code {
   font-size: 12.5px;
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
-  margin-top: 4px;
 }
 
 .railLogout:hover {
@@ -3567,27 +3653,6 @@ code {
   font-family: var(--font-mono);
 }
 
-/* Nav rail: fixed sidebar with shadcn border + active indicator */
-.railItem {
-  position: relative;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.railItem.active::before {
-  content: "";
-  position: absolute;
-  left: -12px;
-  top: 8px;
-  bottom: 8px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--accent);
-}
-
-.navRail {
-  border-right: 1px solid var(--line);
-}
-
 /* Progress: subtle scanning shimmer (no glow) */
 .progressTrack span {
   position: relative;
@@ -3742,6 +3807,23 @@ code {
   border-left-color: var(--accent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
 }
+.jobFindingGroup { border-bottom: 1px solid var(--line); }
+.jobFindingGroup .jobFindingRow { border-bottom: 0; }
+.jobFindingGroupHead.expanded { background: var(--surface-hover); }
+.jobFindingChevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  margin-right: 6px;
+}
+.jobFindingChildren { background: var(--panel-soft); }
+.jobFindingChildRow {
+  padding-left: 34px;
+  min-height: 52px;
+  border-top: 1px solid var(--line);
+}
+.jobFindingChildRow .findingName code { color: var(--muted); }
+.jobExportGroup { display: flex; align-items: center; gap: 4px; }
 .cvssCell { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 700; font-size: 13px; }
 .seenCell { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 13px; color: var(--ink); }
 .seenCell small { color: var(--muted); }

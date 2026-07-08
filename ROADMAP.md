@@ -173,7 +173,7 @@ Exit criteria:
 
 ### Needs Infrastructure First
 
-- Blind SSRF / blind XXE / blind command injection require an OOB callback service.
+- ~~Blind SSRF / blind XXE / blind command injection require an OOB callback service.~~ — done 2026-07-08: self-hosted OOB callback confirmation (`backend/src/oob.rs`, receiver routes `/oob/cb/{token}` + `/oob/dtd/{token}`, internal query route `/api/internal/oob/hits`). `check_ssrf`/`check_xxe`/`check_cmd_injection` each gained an additive blind-confirmation probe variant, gated on `RULESCAN_OOB_BASE_URL` being configured and only tried when the existing in-band heuristics found nothing, so it can't regress current detection. In-memory correlation store (no DB migration) — a scan tags a tentative low-noise finding with a token, waits `RULESCAN_OOB_WAIT_SECS` (default 5s), then either upgrades it to a real high-confidence finding with callback evidence or drops it if nothing came back. Local-first: works out of the box against same-docker-network or same-machine test targets (`http://backend:5177`); needs a real public URL in front of `backend` before it's useful against internet-facing targets — no code changes required for that, just the env var. Not yet live-verified against a real vulnerable target (unit tests only so far).
 - DOM XSS requires browser crawling.
 - Deep API fuzzing requires OpenAPI/Postman import and strict request budgets.
 

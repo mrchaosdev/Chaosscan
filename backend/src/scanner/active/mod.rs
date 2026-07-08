@@ -45,6 +45,7 @@ struct RuleProbeContext<'a> {
     form_probes: &'a [FormProbe],
     max_body_bytes: usize,
     has_auth_context: bool,
+    oob_base_url: Option<&'a str>,
 }
 
 pub(super) struct ActiveCheckContext<'a> {
@@ -63,6 +64,11 @@ pub(super) struct ActiveCheckContext<'a> {
     pub(super) active_rule_timeout_secs: u64,
     pub(super) pages_total: usize,
     pub(super) has_auth_context: bool,
+    /// Base URL for out-of-band callback confirmation of blind SSRF/XXE/
+    /// command-injection (see `crate::oob`). `None` when
+    /// `RULESCAN_OOB_BASE_URL` isn't configured — the OOB-capable checks
+    /// skip their extra probe variants entirely in that case.
+    pub(super) oob_base_url: Option<&'a str>,
 }
 
 /// How many active rules run concurrently. Kept lower than the crawl's
@@ -101,6 +107,7 @@ where
         form_probes: context.form_probes,
         max_body_bytes: context.max_body_bytes,
         has_auth_context: context.has_auth_context,
+        oob_base_url: context.oob_base_url,
     };
 
     type ActiveRuleTask<'a> = futures::future::BoxFuture<
@@ -176,6 +183,7 @@ async fn run_active_rule(ctx: RuleProbeContext<'_>, rule: &Rule) -> Vec<ScanFind
         form_probes,
         max_body_bytes,
         has_auth_context,
+        oob_base_url,
     } = ctx;
 
     match rule.check.as_str() {
@@ -218,9 +226,27 @@ async fn run_active_rule(ctx: RuleProbeContext<'_>, rule: &Rule) -> Vec<ScanFind
             files::check_path_traversal(client, base_url, crawled_urls, rule, max_body_bytes).await
         }
         "ssrf_probe" => {
-            files::check_ssrf(client, base_url, crawled_urls, rule, max_body_bytes).await
+            files::check_ssrf(
+                client,
+                base_url,
+                crawled_urls,
+                rule,
+                max_body_bytes,
+                oob_base_url,
+            )
+            .await
         }
-        "xxe_probe" => files::check_xxe(client, base_url, crawled_urls, rule, max_body_bytes).await,
+        "xxe_probe" => {
+            files::check_xxe(
+                client,
+                base_url,
+                crawled_urls,
+                rule,
+                max_body_bytes,
+                oob_base_url,
+            )
+            .await
+        }
         "idor_probe" => {
             access::check_idor(client, crawled_urls, rule, max_body_bytes, has_auth_context).await
         }
@@ -228,8 +254,15 @@ async fn run_active_rule(ctx: RuleProbeContext<'_>, rule: &Rule) -> Vec<ScanFind
             access::check_rate_limiting(client, base_url, crawled_urls, rule).await
         }
         "cmd_injection_probe" => {
-            injection::check_cmd_injection(client, base_url, crawled_urls, rule, max_body_bytes)
-                .await
+            injection::check_cmd_injection(
+                client,
+                base_url,
+                crawled_urls,
+                rule,
+                max_body_bytes,
+                oob_base_url,
+            )
+            .await
         }
         "ssti_probe" => {
             injection::check_ssti(client, base_url, crawled_urls, rule, max_body_bytes).await
@@ -249,6 +282,9 @@ async fn run_active_rule(ctx: RuleProbeContext<'_>, rule: &Rule) -> Vec<ScanFind
             tokens::check_jwt_weak(client, base_url, crawled_urls, rule, max_body_bytes).await
         }
         "graphql_probe" => api::check_graphql(client, base_url, rule, max_body_bytes).await,
+        "openapi_schema_probe" => {
+            api::check_openapi_schema(client, base_url, rule, max_body_bytes).await
+        }
         "backup_file_probe" => {
             surface::check_backup_files(client, base_url, rule, max_body_bytes).await
         }

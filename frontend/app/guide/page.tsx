@@ -132,7 +132,8 @@ export default function GuidePage() {
           <section id="profiles" className="guideSection">
             <h2><Layers size={18} /> Scan Profiles</h2>
             <p>
-              Chaos has four built-in profiles. Choose based on the time budget and authorization scope.
+              Chaos has built-in profiles for passive review, active testing, deep Chaos coverage, and ZAP follow-up.
+              Choose based on the time budget and authorization scope.
             </p>
 
             <div className="guideProfileGrid">
@@ -161,6 +162,14 @@ export default function GuidePage() {
                   default creds, and 60+ more checks. Can take 2-10 minutes per target.
                 </p>
                 <Warn>Only run Active/ZAP on systems you are authorized to test. Active probes send attack payloads.</Warn>
+              </div>
+              <div className="guideProfileCard guideProfileCard--full">
+                <strong>Deep DAST</strong>
+                <span className="guideProfileMeta">~150 pages · Chaos active + browser discovery</span>
+                <p>
+                  Expands Chaos route discovery with sitemap/robots/OpenAPI, form actions, JavaScript route mining,
+                  and optional Playwright rendering for SPA/network routes when enabled on the backend or worker.
+                </p>
               </div>
               <div className="guideProfileCard guideProfileCard--full">
                 <strong>ZAP</strong>
@@ -280,20 +289,25 @@ X-Api-Key: <key>`}</Code>
           <section id="spa" className="guideSection">
             <h2><Globe2 size={18} /> SPA / JavaScript-Heavy Apps</h2>
             <p>
-              Chaos uses an HTTP crawler - it does <strong>not</strong> execute JavaScript.
-              React, Vue, Angular, Next.js apps that render content client-side will have limited HTML
-              for the crawler to follow.
+              Chaos primarily uses an HTTP crawler. Deep DAST can add best-effort Playwright rendering
+              when browser discovery is installed and enabled on the backend or worker host. React, Vue,
+              Angular, and Next.js apps that render content client-side still need auth material and enough
+              route budget for meaningful coverage.
             </p>
 
             <h3>Limitations</h3>
             <ul className="guideList">
-              <li>Links rendered by JavaScript are not discovered</li>
-              <li>Content behind click events or route navigation is not crawled</li>
-              <li>Dynamically loaded forms are not seen</li>
+              <li>Without Playwright, dynamically rendered links and forms are limited to static JS route mining</li>
+              <li>Browser discovery navigates same-origin GET routes but does not click through destructive workflows</li>
+              <li>Content behind complex user journeys may still need targeted seed URLs or an authenticated scan</li>
             </ul>
 
             <h3>Workarounds</h3>
             <ol className="guideList">
+              <li>
+                <strong>Use Deep DAST</strong> - confirm authorization, raise the page budget, and enable
+                Playwright browser discovery on the scanner host for SPA route/network capture.
+              </li>
               <li>
                 <strong>Scan the API backend directly</strong> - most SPAs call a REST or GraphQL API.
                 Scan <code>api.example.com</code> instead of (or in addition to) the SPA frontend.

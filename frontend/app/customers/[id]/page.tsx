@@ -1,14 +1,30 @@
 "use client";
 
-import { AlertTriangle, ArrowLeft, CheckCircle2, Clock3, Globe2, Play } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock3,
+  Download,
+  FileCode2,
+  FileText,
+  Globe2,
+  Play,
+  Printer,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { NavRail } from "@/components/NavRail";
+import { Pagination } from "@/components/Pagination";
+import { downloadBlob, renderHtmlReport, renderMarkdownReport } from "@/lib/report";
 import { OWASP_LABELS, cvssLabel, cweFor, owaspFor } from "@/lib/taxonomy";
 import type {
   AggregatedFinding,
   EngagementDetail,
   ScanProgressLog,
+  ScanReport,
   ScanRunSummary,
   Severity,
 } from "@/lib/types";
@@ -17,6 +33,16 @@ type JobTab = "findings" | "runs" | "coverage";
 type LogState = ScanProgressLog[] | "loading" | "error";
 
 const SEV_ORDER: Record<string, number> = { critical: 5, high: 4, medium: 3, low: 2, info: 1 };
+const FINDINGS_PAGE_SIZE = 25;
+
+type FindingGroup = {
+  id: string;
+  title: string;
+  severity: Severity;
+  instances: AggregatedFinding[];
+  totalOccurrences: number;
+  urlCount: number;
+};
 
 export default function JobDetailPage() {
   const params = useParams<{ id: string }>();
@@ -30,6 +56,8 @@ export default function JobDetailPage() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [openRun, setOpenRun] = useState<string | null>(null);
   const [logs, setLogs]       = useState<Record<string, LogState>>({});
+  const [groupPage, setGroupPage]     = useState(1);
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     let cancelled = false;
@@ -48,6 +76,8 @@ export default function JobDetailPage() {
         if (cancelled || !payload) return;
         setDetail(payload);
         setError("");
+        setGroupPage(1);
+        setExpandedIds(new Set());
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -72,6 +102,40 @@ export default function JobDetailPage() {
   );
   const scans = detail?.scans ?? [];
 
+  const groups = useMemo<FindingGroup[]>(() => {
+    const byId = new Map<string, AggregatedFinding[]>();
+    for (const finding of findings) {
+      const bucket = byId.get(finding.id);
+      if (bucket) bucket.push(finding);
+      else byId.set(finding.id, [finding]);
+    }
+    return Array.from(byId.values())
+      .map((instances) => ({
+        id: instances[0].id,
+        title: instances[0].title,
+        severity: instances[0].severity,
+        instances,
+        totalOccurrences: instances.reduce((sum, f) => sum + f.occurrenceCount, 0),
+        urlCount: new Set(instances.map((f) => f.url)).size,
+      }))
+      .sort((a, b) => (SEV_ORDER[b.severity] ?? 0) - (SEV_ORDER[a.severity] ?? 0));
+  }, [findings]);
+
+  const totalGroupPages = Math.max(1, Math.ceil(groups.length / FINDINGS_PAGE_SIZE));
+  const pageGroups = groups.slice(
+    (groupPage - 1) * FINDINGS_PAGE_SIZE,
+    groupPage * FINDINGS_PAGE_SIZE
+  );
+
+  function toggleGroup(id: string) {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
   const selectedFinding = useMemo(
     () => findings.find((f) => f.instanceId === selectedKey) ?? findings[0] ?? null,
     [findings, selectedKey]
@@ -89,6 +153,60 @@ export default function JobDetailPage() {
   const lastScan = scans[0] ?? null;
   const target = lastScan?.targetUrl ?? detail?.engagement.scopeHosts?.[0] ?? "";
   const host = hostnameOf(target);
+
+  function buildJobReport(): ScanReport | null {
+    if (!detail) return null;
+    const startedTimes = scans.map((s) => s.startedAt ?? s.createdAt).filter((v): v is string => Boolean(v)).sort();
+    const finishedTimes = scans.map((s) => s.finishedAt).filter((v): v is string => Boolean(v)).sort();
+    return {
+      target: target || host,
+      startedAt: startedTimes[0] ?? detail.engagement.createdAt,
+      finishedAt: finishedTimes[finishedTimes.length - 1] ?? new Date().toISOString(),
+      options: {
+        maxPages: scans.reduce((max, s) => Math.max(max, s.maxPages), 0),
+        activeChecks: scans.some((s) => s.activeChecks),
+        engine: "rulescan",
+      },
+      // No unified page list across a job's repeat scans — export focuses
+      // on the deduplicated findings, not per-page crawl detail.
+      pages: [],
+      findings,
+    };
+  }
+
+  function exportFilename(ext: string) {
+    return `chaos-${host || "job"}-${Date.now()}.${ext}`;
+  }
+
+  function downloadJobJson() {
+    const report = buildJobReport();
+    if (!report) return;
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+    downloadBlob(blob, exportFilename("json"));
+  }
+
+  function downloadJobMarkdown() {
+    const report = buildJobReport();
+    if (!report) return;
+    const blob = new Blob([renderMarkdownReport(report, null)], { type: "text/markdown" });
+    downloadBlob(blob, exportFilename("md"));
+  }
+
+  function downloadJobHtml() {
+    const report = buildJobReport();
+    if (!report) return;
+    const blob = new Blob([renderHtmlReport(report, null)], { type: "text/html" });
+    downloadBlob(blob, exportFilename("html"));
+  }
+
+  function printJobPdf() {
+    const report = buildJobReport();
+    if (!report) return;
+    const win = window.open("", "_blank");
+    if (!win) return;
+    win.document.write(renderHtmlReport(report, null, { autoPrint: true }));
+    win.document.close();
+  }
 
   async function toggleRun(scanId: string) {
     if (openRun === scanId) {
@@ -134,6 +252,20 @@ export default function JobDetailPage() {
                 </div>
                 <div className="jobHeroActions">
                   <span className="scopeBadge"><CheckCircle2 size={13} aria-hidden="true" /> In scope</span>
+                  <div className="jobExportGroup">
+                    <button className="iconButton" onClick={downloadJobJson} title="Export JSON" type="button">
+                      <Download size={15} aria-hidden="true" />
+                    </button>
+                    <button className="iconButton" onClick={downloadJobMarkdown} title="Export Markdown" type="button">
+                      <FileCode2 size={15} aria-hidden="true" />
+                    </button>
+                    <button className="iconButton" onClick={downloadJobHtml} title="Export HTML" type="button">
+                      <FileText size={15} aria-hidden="true" />
+                    </button>
+                    <button className="iconButton" onClick={printJobPdf} title="Export PDF" type="button">
+                      <Printer size={15} aria-hidden="true" />
+                    </button>
+                  </div>
                   <button
                     className="runButton"
                     type="button"
@@ -205,29 +337,65 @@ export default function JobDetailPage() {
                     <span>Severity</span><span>Finding</span><span>CVSS</span><span>Seen</span><span>Status</span>
                   </div>
 
-                  {findings.map((finding) => (
-                    <button
-                      className={`jobFindingRow ${selectedFinding?.instanceId === finding.instanceId ? "selected" : ""}`}
-                      key={finding.instanceId}
-                      onClick={() => setSelectedKey(finding.instanceId)}
-                      type="button"
-                    >
-                      <SeverityBadge severity={finding.severity} />
-                      <div className="findingName">
-                        <strong>{finding.title}</strong>
-                        <code>{finding.url}</code>
-                      </div>
-                      <span className={`cvssCell sev-${String(finding.severity).toLowerCase()}`}>{cvssLabel(finding.severity)}</span>
-                      <span className="seenCell">
-                        {finding.occurrenceCount}x<small> / {scans.length}</small>
-                        {finding.comparisonStatus === "new" && <span className="comparisonBadge new">New</span>}
-                        {finding.comparisonStatus === "fixed" && <span className="comparisonBadge fixed">Fixed</span>}
-                      </span>
-                      <span className="statusCell">{prettyStatus(finding.workflowStatus)}</span>
-                    </button>
-                  ))}
+                  {pageGroups.map((group) => {
+                    const isExpanded = expandedIds.has(group.id);
+                    return (
+                      <div className="jobFindingGroup" key={group.id}>
+                        <button
+                          className={`jobFindingRow jobFindingGroupHead ${isExpanded ? "expanded" : ""}`}
+                          onClick={() => toggleGroup(group.id)}
+                          type="button"
+                        >
+                          <SeverityBadge severity={group.severity} />
+                          <div className="findingName">
+                            <span className="jobFindingChevron" aria-hidden="true">
+                              {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                            </span>
+                            <strong>{group.title}</strong>
+                            <code>{group.urlCount} URL{group.urlCount === 1 ? "" : "s"}</code>
+                          </div>
+                          <span className={`cvssCell sev-${String(group.severity).toLowerCase()}`}>{cvssLabel(group.severity)}</span>
+                          <span className="seenCell">{group.totalOccurrences}x<small> / {scans.length}</small></span>
+                          <span className="statusCell">{group.instances.length} instance{group.instances.length === 1 ? "" : "s"}</span>
+                        </button>
 
-                  {findings.length === 0 && <div className="mutedBlock">No findings recorded for this job yet.</div>}
+                        {isExpanded && (
+                          <div className="jobFindingChildren">
+                            {group.instances.map((finding) => (
+                              <button
+                                className={`jobFindingRow jobFindingChildRow ${selectedFinding?.instanceId === finding.instanceId ? "selected" : ""}`}
+                                key={finding.instanceId}
+                                onClick={() => setSelectedKey(finding.instanceId)}
+                                type="button"
+                              >
+                                <SeverityBadge severity={finding.severity} />
+                                <div className="findingName">
+                                  <code>{finding.url}</code>
+                                </div>
+                                <span className={`cvssCell sev-${String(finding.severity).toLowerCase()}`}>{cvssLabel(finding.severity)}</span>
+                                <span className="seenCell">
+                                  {finding.occurrenceCount}x<small> / {scans.length}</small>
+                                  {finding.comparisonStatus === "new" && <span className="comparisonBadge new">New</span>}
+                                  {finding.comparisonStatus === "fixed" && <span className="comparisonBadge fixed">Fixed</span>}
+                                </span>
+                                <span className="statusCell">{prettyStatus(finding.workflowStatus)}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {groups.length === 0 && <div className="mutedBlock">No findings recorded for this job yet.</div>}
+
+                  <Pagination
+                    page={groupPage}
+                    totalPages={totalGroupPages}
+                    total={groups.length}
+                    pageSize={FINDINGS_PAGE_SIZE}
+                    onChange={setGroupPage}
+                  />
                 </section>
 
                 <aside className="inspectorStack">

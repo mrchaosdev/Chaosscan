@@ -25,9 +25,10 @@ type ParsedItem = {
 };
 
 const MAX_IMPORTED_FINDINGS = 250;
+const STRUCTURED_IMPORT_TOOL_IDS = new Set(["nmap", "nikto", "nessus", "openvas", "burp_suite"]);
 
 export function supportedImportTools() {
-  return EXTERNAL_TOOL_CATALOG;
+  return EXTERNAL_TOOL_CATALOG.filter((tool) => STRUCTURED_IMPORT_TOOL_IDS.has(tool.id));
 }
 
 export function parseExternalEvidence(toolId: string, fileName: string, raw: string): ExternalEvidenceImport {
