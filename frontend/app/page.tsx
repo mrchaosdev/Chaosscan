@@ -341,9 +341,9 @@ export default function Home() {
   async function submitScan(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if ((activeChecks || scanEngine === "zap") && !authorized) {
+    if ((activeChecks || scanEngine === "zap" || scanEngine === "nmap" || scanEngine === "nikto") && !authorized) {
       setStatus("error");
-      setMessage("Active/ZAP scan requires authorized scope confirmation");
+      setMessage("Active/ZAP/Nmap/Nikto scan requires authorized scope confirmation");
       return;
     }
 
@@ -390,9 +390,9 @@ export default function Home() {
       return;
     }
 
-    if (scanEngine === "zap" && (login || Object.keys(customHeaders).length > 0)) {
+    if (scanEngine !== "rulescan" && (login || Object.keys(customHeaders).length > 0)) {
       setStatus("error");
-      setMessage("Authenticated scans use the Chaos engine; ZAP runs unauthenticated for now");
+      setMessage("Authenticated scans use the Chaos engine; ZAP/Nmap/Nikto run unauthenticated for now");
       return;
     }
 
@@ -739,7 +739,9 @@ export default function Home() {
                 onChange={(v) => setScanEngine(v)}
                 options={[
                   { value: "rulescan", label: "Chaos" },
-                  { value: "zap", label: "ZAP" }
+                  { value: "zap", label: "ZAP" },
+                  { value: "nmap", label: "Nmap" },
+                  { value: "nikto", label: "Nikto" }
                 ]}
               />
             </label>
@@ -1634,18 +1636,28 @@ function buildScanPlanItems(
   activeRuleModeCount: number
 ): ProgressItem[] {
   const activeRuleLabel = activeRuleModeCount > 0 ? `${activeRuleModeCount} active rules` : "Active rules";
+  // zap/nmap/nikto always run active, authorized-required scans server-side
+  // regardless of the activeChecks checkbox (see enqueue_scan's forcing
+  // logic) -- the plan preview must reflect that or it misleads the user
+  // into thinking an unchecked box means a passive nmap/nikto scan.
+  const engineForcesActive = engine === "zap" || engine === "nmap" || engine === "nikto";
+  const effectiveActive = activeChecks || engineForcesActive;
   const workload = engine === "zap"
     ? "ZAP spider/ascan"
-    : activeChecks
-      ? activeRuleLabel
-      : "Passive rules";
+    : engine === "nmap"
+      ? "Nmap port scan"
+      : engine === "nikto"
+        ? "Nikto web scan"
+        : activeChecks
+          ? activeRuleLabel
+          : "Passive rules";
 
   return [
     { label: "Surface", value: `${maxPages} URL cap` },
     { label: "Engine", value: formatEngineName(engine) },
-    { label: "Mode", value: activeChecks ? "Active" : "Passive", tone: activeChecks ? "warn" : undefined },
-    { label: "Workload", value: workload, tone: activeChecks || engine === "zap" ? "warn" : undefined },
-    { label: "Scope", value: authorized ? "Authorized" : "Passive only", tone: activeChecks && !authorized ? "warn" : undefined }
+    { label: "Mode", value: effectiveActive ? "Active" : "Passive", tone: effectiveActive ? "warn" : undefined },
+    { label: "Workload", value: workload, tone: effectiveActive ? "warn" : undefined },
+    { label: "Scope", value: authorized ? "Authorized" : "Passive only", tone: effectiveActive && !authorized ? "warn" : undefined }
   ];
 }
 
@@ -1686,6 +1698,10 @@ function buildProgressDetails(
     stats.push({ label: "Workload", value: activeRuleLabel, tone: "warn" });
   } else if (engine === "zap") {
     stats.push({ label: "Workload", value: "ZAP spider/ascan", tone: "warn" });
+  } else if (engine === "nmap") {
+    stats.push({ label: "Workload", value: "Nmap port scan", tone: "warn" });
+  } else if (engine === "nikto") {
+    stats.push({ label: "Workload", value: "Nikto web scan", tone: "warn" });
   }
 
   return { meta, stats };
@@ -1712,7 +1728,10 @@ function friendlyCheckName(value: string) {
 }
 
 function formatEngineName(value: string) {
-  return value === "zap" ? "ZAP" : "Chaos";
+  if (value === "zap") return "ZAP";
+  if (value === "nmap") return "Nmap";
+  if (value === "nikto") return "Nikto";
+  return "Chaos";
 }
 
 function durationSince(value: string) {
@@ -2047,8 +2066,16 @@ function EmptyState({
       );
     }
 
-    const scanMode = engine === "zap" ? "ZAP spider/ascan" : activeChecks ? "Chaos active checks" : "Chaos passive checks";
-    const nextStep = activeChecks || engine === "zap"
+    const scanMode = engine === "zap"
+      ? "ZAP spider/ascan"
+      : engine === "nmap"
+        ? "Nmap port scan"
+        : engine === "nikto"
+          ? "Nikto web scan"
+          : activeChecks
+            ? "Chaos active checks"
+            : "Chaos passive checks";
+    const nextStep = activeChecks || engine !== "rulescan"
       ? "Review crawl coverage, authentication, and scope; automated scans only report evidence they can reach."
       : "For deeper coverage, select Deep DAST, confirm authorization, and add auth material when the target requires login.";
     return (

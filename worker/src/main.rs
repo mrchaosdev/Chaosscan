@@ -8,6 +8,8 @@ use rulescan_backend::{
     config::AppConfig,
     db::{Database, ScanJobRecord},
     logging,
+    nikto::nikto_scan_target,
+    nmap::nmap_scan_target,
     rules::RuleSet,
     scanner::{scan_target_with_progress, ScanProgressEvent},
     zap::zap_scan_target,
@@ -145,6 +147,18 @@ async fn process_job(
         if engine == "zap" {
             let progress_db = db.clone();
             zap_scan_target(&target_url, options, config, move |event| {
+                persist_progress(progress_db.clone(), scan_id, event)
+            })
+            .await
+        } else if engine == "nmap" {
+            let progress_db = db.clone();
+            nmap_scan_target(&target_url, options, config, move |event| {
+                persist_progress(progress_db.clone(), scan_id, event)
+            })
+            .await
+        } else if engine == "nikto" {
+            let progress_db = db.clone();
+            nikto_scan_target(&target_url, options, config, move |event| {
                 persist_progress(progress_db.clone(), scan_id, event)
             })
             .await

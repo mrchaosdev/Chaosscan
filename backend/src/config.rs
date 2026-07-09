@@ -40,9 +40,30 @@ pub struct AppConfig {
     pub browser_discovery_max_pages: usize,
     pub browser_discovery_max_urls: usize,
     pub browser_discovery_min_pages: usize,
+    /// Headless-browser DOM XSS detection. Reuses `browser_discovery_command`
+    /// (the `node` binary) but a separate script + its own enable flag,
+    /// timeout budget, and per-scan URL cap, since it's a heavier, opt-in
+    /// pass (and needs Chromium in the runtime image, same as discovery).
+    pub dom_xss_enabled: bool,
+    pub dom_xss_script: String,
+    pub dom_xss_timeout_secs: u64,
+    pub dom_xss_max_urls: usize,
     pub zap_api_url: Option<String>,
     pub zap_api_key: Option<String>,
     pub zap_max_minutes: u64,
+    /// Nmap engine: unprivileged TCP-connect port scan (`-sT -Pn`, no
+    /// `NET_RAW`/`NET_ADMIN` needed). `nmap` ships in Debian's default repo,
+    /// so this is just a binary name/path.
+    pub nmap_binary: String,
+    pub nmap_top_ports: usize,
+    pub nmap_timeout_secs: u64,
+    /// Nikto engine: Nikto has no Debian bookworm package, so the worker
+    /// image clones its (pure Perl) source instead — invoked as
+    /// `nikto_command nikto_script ...` (`perl /opt/nikto/program/nikto.pl`),
+    /// mirroring the command+script split already used for browser discovery.
+    pub nikto_command: String,
+    pub nikto_script: String,
+    pub nikto_timeout_secs: u64,
     /// Base URL this process (or whatever sits in front of it once a public
     /// domain is added) is reachable at for out-of-band callback confirmation
     /// of blind SSRF/XXE/command-injection. Must be reachable from the
@@ -110,6 +131,13 @@ impl AppConfig {
                 "RULESCAN_BROWSER_DISCOVERY_MIN_SCAN_PAGES",
                 100,
             ),
+            dom_xss_enabled: env_bool("RULESCAN_DOM_XSS", true),
+            dom_xss_script: env::var("RULESCAN_DOM_XSS_SCRIPT")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "scripts/dom-xss-probe.mjs".to_string()),
+            dom_xss_timeout_secs: env_u64("RULESCAN_DOM_XSS_TIMEOUT_SECS", 60),
+            dom_xss_max_urls: env_usize("RULESCAN_DOM_XSS_MAX_URLS", 15),
             zap_api_url: env::var("RULESCAN_ZAP_API_URL")
                 .ok()
                 .filter(|value| !value.is_empty()),
@@ -117,6 +145,21 @@ impl AppConfig {
                 .ok()
                 .filter(|value| !value.is_empty()),
             zap_max_minutes: env_u64("RULESCAN_ZAP_MAX_MINUTES", 60),
+            nmap_binary: env::var("RULESCAN_NMAP_BINARY")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "nmap".to_string()),
+            nmap_top_ports: env_usize("RULESCAN_NMAP_TOP_PORTS", 1000),
+            nmap_timeout_secs: env_u64("RULESCAN_NMAP_TIMEOUT_SECS", 300),
+            nikto_command: env::var("RULESCAN_NIKTO_COMMAND")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "perl".to_string()),
+            nikto_script: env::var("RULESCAN_NIKTO_SCRIPT")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "/opt/nikto/program/nikto.pl".to_string()),
+            nikto_timeout_secs: env_u64("RULESCAN_NIKTO_TIMEOUT_SECS", 600),
             oob_base_url: env::var("RULESCAN_OOB_BASE_URL")
                 .ok()
                 .filter(|value| !value.is_empty())

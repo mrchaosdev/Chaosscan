@@ -1168,6 +1168,23 @@
       ]
     },
     {
+      "id": "RS-ACTIVE-XSS-DOM",
+      "title": "DOM-based Cross-Site Scripting (XSS)",
+      "enabled": true,
+      "mode": "active",
+      "check": "dom_xss_probe",
+      "severity": "high",
+      "confidence": "high",
+      "params": {},
+      "remediation": "Never pass untrusted data (location.hash, location.search, postMessage, referrer) into dangerous DOM sinks (innerHTML, outerHTML, document.write, eval, setTimeout/setInterval with strings, javascript: URLs). Use safe DOM APIs (textContent, setAttribute) and sanitize any HTML with a trusted library (DOMPurify) before insertion. Deploy a strict Content-Security-Policy as defense-in-depth.",
+      "references": [
+        "https://owasp.org/www-community/attacks/DOM_Based_XSS",
+        "https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html",
+        "https://portswigger.net/web-security/cross-site-scripting/dom-based",
+        "https://cwe.mitre.org/data/definitions/79.html"
+      ]
+    },
+    {
       "id": "RS-ACTIVE-ROBOTS",
       "title": "robots.txt Reveals Sensitive Internal Paths",
       "enabled": true,

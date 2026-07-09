@@ -369,6 +369,10 @@ async fn run_active_rule(ctx: RuleProbeContext<'_>, rule: &Rule) -> Vec<ScanFind
             }
             None => vec![],
         },
+        // DOM XSS is mode:active (so it shows/toggles as an active rule) but
+        // is run as a dedicated browser phase in scan_target_with_progress,
+        // not here — a per-rule timeout would kill a headless-browser pass.
+        "dom_xss_probe" => vec![],
         _ => vec![],
     }
 }

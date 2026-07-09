@@ -5,6 +5,8 @@ pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod logging;
+pub mod nikto;
+pub mod nmap;
 pub mod oob;
 pub mod rules;
 pub mod scanner;

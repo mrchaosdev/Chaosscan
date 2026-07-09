@@ -152,10 +152,10 @@ pub(super) async fn run_scan_compat(
         })?;
         let defaults = scan_profile_defaults(request.profile.as_deref())?;
         let engine = normalize_engine(request.engine.as_deref().or(defaults.engine))?;
-        if engine == "zap" {
-            return Err(ApiError::BadRequest(
-                "ZAP engine requires PostgreSQL worker mode".to_string(),
-            ));
+        if matches!(engine.as_str(), "zap" | "nmap" | "nikto") {
+            return Err(ApiError::BadRequest(format!(
+                "{engine} engine requires PostgreSQL worker mode (the backend image doesn't bundle {engine}; only the worker does)"
+            )));
         }
         let active_checks = request.active_checks.unwrap_or(defaults.active_checks);
         ensure_authorized(active_checks, request.authorized)?;
@@ -408,7 +408,8 @@ async fn enqueue_scan(
 ) -> Result<(Uuid, String, ScanOptions), ApiError> {
     let defaults = scan_profile_defaults(request.profile.as_deref())?;
     let engine = normalize_engine(request.engine.as_deref().or(defaults.engine))?;
-    let active_checks = request.active_checks.unwrap_or(defaults.active_checks) || engine == "zap";
+    let active_checks = request.active_checks.unwrap_or(defaults.active_checks)
+        || matches!(engine.as_str(), "zap" | "nmap" | "nikto");
     let authorized = request.authorized.unwrap_or(false);
     ensure_authorized(active_checks, request.authorized)?;
     ensure_engine_auth_support(&engine, &request)?;
@@ -582,18 +583,24 @@ fn normalize_engine(value: Option<&str>) -> Result<String, ApiError> {
     match engine.as_str() {
         "" | "rulescan" => Ok("rulescan".to_string()),
         "zap" => Ok("zap".to_string()),
+        "nmap" => Ok("nmap".to_string()),
+        "nikto" => Ok("nikto".to_string()),
         _ => Err(ApiError::BadRequest(format!(
             "unsupported scan engine: {engine}"
         ))),
     }
 }
 
+/// zap/nmap/nikto are all orchestration engines that shell out to (or poll)
+/// a separate tool instead of using RuleScan's own HTTP client, so none of
+/// them can apply RuleScan's login/custom-header auth options.
 fn ensure_engine_auth_support(engine: &str, request: &ScanRequest) -> Result<(), ApiError> {
-    if engine == "zap" && (request.login.is_some() || !request.custom_headers.is_empty()) {
-        return Err(ApiError::BadRequest(
-            "ZAP engine does not yet apply RuleScan authentication options; use rulescan for authenticated scans"
-                .to_string(),
-        ));
+    if matches!(engine, "zap" | "nmap" | "nikto")
+        && (request.login.is_some() || !request.custom_headers.is_empty())
+    {
+        return Err(ApiError::BadRequest(format!(
+            "{engine} engine does not apply RuleScan authentication options; use rulescan for authenticated scans"
+        )));
     }
     Ok(())
 }

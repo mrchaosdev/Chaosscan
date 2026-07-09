@@ -32,7 +32,9 @@ mod scope;
 use active::{run_active_checks, ActiveCheckContext};
 pub use auth::LoginConfig;
 use auth::{authenticate_client, safe_username};
-use browser::{discover_browser_surface, should_run_browser_discovery};
+use browser::{
+    discover_browser_surface, probe_dom_xss, should_run_browser_discovery, should_run_dom_xss,
+};
 use budget::RequestBudget;
 use crawler::{
     discover_asset_routes, discover_embedded_routes, discover_form_action_urls,
@@ -610,6 +612,61 @@ where
         };
         findings.extend(run_active_checks(active_context, &mut on_progress).await);
         resolve_oob_findings(&mut findings, config).await;
+
+        // DOM-based XSS: a dedicated phase (not a run_active_rule check) since
+        // rendering pages in a real browser blows past the per-rule active
+        // timeout, and it needs the browser plumbing active checks don't
+        // carry. Gated on the RS-ACTIVE-XSS-DOM rule being enabled so it's
+        // toggleable per rule profile like any other rule.
+        if should_run_dom_xss(options.active_checks, config) {
+            if let Some(dom_rule) = rules
+                .rules
+                .iter()
+                .find(|rule| rule.enabled && rule.check == "dom_xss_probe")
+            {
+                on_progress(ScanProgressEvent {
+                    phase: "dom_xss".to_string(),
+                    percent: 93,
+                    pages_seen: pages.len(),
+                    pages_total: options.max_pages,
+                    message: "Rendering pages to detect DOM-based XSS".to_string(),
+                })
+                .await;
+
+                let mut candidate_urls: Vec<Url> = vec![base_url.clone()];
+                for url in &crawled_urls {
+                    if !candidate_urls.iter().any(|existing| existing == url) {
+                        candidate_urls.push(url.clone());
+                    }
+                }
+
+                let (dom_findings, dom_warnings) = probe_dom_xss(
+                    &base_url,
+                    &candidate_urls,
+                    &options.custom_headers,
+                    options.login.as_ref(),
+                    config,
+                )
+                .await;
+
+                for hit in dom_findings {
+                    findings.push(finding(
+                        dom_rule,
+                        &hit.url,
+                        Some(hit.source.clone()),
+                        "browser DOM",
+                        format!(
+                            "Confirmed DOM-based XSS: payload executed via {} ({} sink). Payload: {}",
+                            hit.source, hit.sink, hit.payload
+                        ),
+                    ));
+                }
+                for warning in dom_warnings {
+                    tracing::info!(warning = %warning, "dom xss probe warning");
+                }
+            }
+        }
+
         on_progress(ScanProgressEvent {
             phase: "finalizing".to_string(),
             percent: 95,

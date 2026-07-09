@@ -76,6 +76,142 @@ pub(super) fn should_run_browser_discovery(
         && config.browser_discovery_max_pages > 0
 }
 
+/// A confirmed DOM-based XSS: the injected payload actually executed JS in a
+/// real browser (observed via the exposed callback / native dialog), not just
+/// reflected in the response.
+#[derive(Clone, Debug)]
+pub(super) struct DomXssFinding {
+    pub(super) url: Url,
+    pub(super) source: String,
+    pub(super) sink: String,
+    pub(super) payload: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DomXssRequest<'a> {
+    target: &'a str,
+    candidate_urls: Vec<String>,
+    max_urls: usize,
+    timeout_ms: u64,
+    custom_headers: &'a HashMap<String, String>,
+    login: Option<&'a LoginConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DomXssOutput {
+    #[serde(default)]
+    findings: Vec<DomXssFindingOutput>,
+    #[serde(default)]
+    warnings: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DomXssFindingOutput {
+    url: String,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    sink: String,
+    #[serde(default)]
+    payload: String,
+}
+
+pub(super) fn should_run_dom_xss(options_active: bool, config: &AppConfig) -> bool {
+    config.dom_xss_enabled && options_active && config.dom_xss_max_urls > 0
+}
+
+/// Renders `candidate_urls` in headless Chromium, injecting execution payloads
+/// into the URL fragment and each query parameter, and returns only confirmed
+/// (actually-executed) DOM XSS. Infallible from the caller's view: any error
+/// (Node/Playwright/Chromium missing, timeout) is logged and yields an empty
+/// list, so DOM XSS detection degrades gracefully when the browser stack is
+/// unavailable (exactly like `discover_browser_surface`).
+pub(super) async fn probe_dom_xss(
+    base_url: &Url,
+    candidate_urls: &[Url],
+    custom_headers: &HashMap<String, String>,
+    login: Option<&LoginConfig>,
+    config: &AppConfig,
+) -> (Vec<DomXssFinding>, Vec<String>) {
+    let request = DomXssRequest {
+        target: base_url.as_str(),
+        candidate_urls: candidate_urls
+            .iter()
+            .take(config.dom_xss_max_urls)
+            .map(|url| url.to_string())
+            .collect(),
+        max_urls: config.dom_xss_max_urls,
+        timeout_ms: config.dom_xss_timeout_secs.saturating_mul(1000),
+        custom_headers,
+        login,
+    };
+
+    let payload = match serde_json::to_vec(&request) {
+        Ok(payload) => payload,
+        Err(error) => {
+            tracing::warn!(error = %error, "dom xss probe skipped: serialize failed");
+            return (Vec::new(), Vec::new());
+        }
+    };
+
+    match run_browser_script(
+        &config.browser_discovery_command,
+        &config.dom_xss_script,
+        payload,
+        config.dom_xss_timeout_secs,
+    )
+    .await
+    {
+        Ok(stdout) => parse_dom_xss_output(&stdout, base_url),
+        Err(error) => {
+            tracing::warn!(error = %error, "dom xss probe skipped");
+            (
+                Vec::new(),
+                vec![format!("DOM XSS probe skipped: {}", sample_error(&error))],
+            )
+        }
+    }
+}
+
+fn parse_dom_xss_output(stdout: &[u8], base_url: &Url) -> (Vec<DomXssFinding>, Vec<String>) {
+    let output: DomXssOutput = match serde_json::from_slice(stdout) {
+        Ok(output) => output,
+        Err(error) => {
+            tracing::warn!(error = %error, "dom xss probe returned invalid JSON");
+            return (Vec::new(), Vec::new());
+        }
+    };
+
+    let warnings = output
+        .warnings
+        .into_iter()
+        .map(|warning| sample_text(&warning, 220))
+        .collect();
+
+    let mut findings = Vec::new();
+    for item in output.findings {
+        let Ok(url) = Url::parse(&item.url) else {
+            continue;
+        };
+        // Defense in depth: never surface a finding for a URL the script
+        // somehow reported outside the target origin.
+        if !same_origin(&url, base_url) {
+            continue;
+        }
+        findings.push(DomXssFinding {
+            url,
+            source: sample_text(&item.source, 120),
+            sink: sample_text(&item.sink, 120),
+            payload: sample_text(&item.payload, 300),
+        });
+    }
+
+    (findings, warnings)
+}
+
 pub(super) async fn discover_browser_surface(
     base_url: &Url,
     custom_headers: &HashMap<String, String>,
@@ -114,49 +250,62 @@ async fn run_browser_discovery_script(
 ) -> Result<BrowserDiscovery> {
     let payload =
         serde_json::to_vec(request).context("failed to serialize browser discovery input")?;
-    let mut child = Command::new(&config.browser_discovery_command)
-        .arg(&config.browser_discovery_script)
+    let stdout = run_browser_script(
+        &config.browser_discovery_command,
+        &config.browser_discovery_script,
+        payload,
+        config.browser_discovery_timeout_secs,
+    )
+    .await?;
+    parse_browser_discovery_output(&stdout, base_url, config.browser_discovery_max_urls)
+}
+
+/// Spawns a Node browser-harness script, writes `payload` as JSON on its
+/// stdin, and returns its stdout bytes. Shared by browser route-discovery
+/// and DOM XSS probing — both use the same JSON-over-stdin/stdout, one-shot,
+/// `timeout + 2s` grace, kill-on-drop contract.
+async fn run_browser_script(
+    command: &str,
+    script: &str,
+    payload: Vec<u8>,
+    timeout_secs: u64,
+) -> Result<Vec<u8>> {
+    let mut child = Command::new(command)
+        .arg(script)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .with_context(|| {
-            format!(
-                "failed to start browser discovery command '{}'",
-                config.browser_discovery_command
-            )
-        })?;
+        .with_context(|| format!("failed to start browser command '{command}'"))?;
 
     let mut stdin = child
         .stdin
         .take()
-        .context("browser discovery stdin was not available")?;
+        .context("browser command stdin was not available")?;
     let writer = tokio::spawn(async move {
         stdin.write_all(&payload).await?;
         stdin.shutdown().await
     });
 
-    let timeout_duration = Duration::from_secs(config.browser_discovery_timeout_secs.max(1) + 2);
+    let timeout_duration = Duration::from_secs(timeout_secs.max(1) + 2);
     let output = timeout(timeout_duration, child.wait_with_output())
         .await
-        .context("browser discovery timed out")?
-        .context("failed to wait for browser discovery command")?;
-    let writer_result = writer
-        .await
-        .context("browser discovery stdin writer failed")?;
+        .context("browser command timed out")?
+        .context("failed to wait for browser command")?;
+    let writer_result = writer.await.context("browser command stdin writer failed")?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         anyhow::bail!(
-            "browser discovery command exited with {}; {}",
+            "browser command exited with {}; {}",
             output.status,
             sample_text(&stderr, 220)
         );
     }
-    writer_result.context("failed to write browser discovery input")?;
+    writer_result.context("failed to write browser command input")?;
 
-    parse_browser_discovery_output(&output.stdout, base_url, config.browser_discovery_max_urls)
+    Ok(output.stdout)
 }
 
 fn parse_browser_discovery_output(
