@@ -1,6 +1,6 @@
 # Chaos Upgrade Plan
 
-> Last updated: 2026-07-07
+> Last updated: 2026-07-09
 
 This document is the upgrade blueprint for turning Chaos from a local-first web scanner into a serious authorized web security assessment product. Keep this file current whenever a workflow, schema, engine, or deployment assumption changes.
 
@@ -15,7 +15,7 @@ The target product should feel closer to a professional analyst workbench than a
 - Frontend: Next.js 16, React 19, TypeScript
 - Database: PostgreSQL
 - Queue: PostgreSQL-backed jobs in `scan_runs`; workers claim jobs with SQL
-- Optional infrastructure: Redis provisioned for future broker/rate-limit work, OWASP ZAP daemon for ZAP engine scans
+- Optional infrastructure: Redis backs login rate-limiting (`frontend/lib/rate-limit.ts`, in-memory fallback) and is provisioned for future broker work; OWASP ZAP daemon for ZAP engine scans
 - Rule pack: `rules/baseline.json`
 - Docker: `compose.yaml` runs Postgres, Redis, backend, worker, ZAP, ZAP worker, frontend
 
@@ -23,9 +23,9 @@ The target product should feel closer to a professional analyst workbench than a
 
 Current `rules/baseline.json`:
 
-- 81 total rules
-- 39 passive rules
-- 42 active rules
+- 85 total rules
+- 40 passive rules
+- 45 active rules
 
 Coverage includes headers, cookies, CORS, cache, mixed content, source maps, secrets/info disclosure, GraphQL, JWT, SQL/NoSQL/LDAP/command injection families, XSS, SSRF-style probes, path traversal/LFI, IDOR, mass assignment, upload probes, HTTP method/tampering probes, default creds, and other checks.
 
@@ -56,7 +56,9 @@ Coverage includes headers, cookies, CORS, cache, mixed content, source maps, sec
 - Frontend-only risk intelligence exists: risk score, risk snapshot, top priorities, validation labels, and report priority actions. See `frontend/RISK_INTELLIGENCE.md`. This is not yet persisted in PostgreSQL or returned by the backend API.
 - Frontend-only assessment standards exist: predefined testing standards, scan preflight gates, dashboard pass/review/fail checklist, and report checklist output. See `frontend/ASSESSMENT_STANDARDS.md`. Persist `assessment_standard_id` and standard check results before using this as a strict production audit trail.
 - The standards layer includes an ISO 27001 Evidence Pack that maps scan evidence to relevant ISO/IEC 27001:2022 Annex A technical control areas. This supports audit evidence, but it does not certify ISO compliance by itself.
-- External tool evidence catalog exists: common tools are mapped to standards, control hints, automation levels, risk levels, guardrails, dashboard panels, report sections, and stored-scan report imports. Nmap/Nikto/Nessus/OpenVAS/Burp/manual-line imports normalize into findings and persist to `scan_findings` plus `scan_external_evidence_sources` metadata when a stored scan is loaded; high-risk tools remain manual/restricted. See `frontend/EXTERNAL_TOOL_EVIDENCE.md`. Actual tool execution runners are future work.
+- External tool evidence catalog exists: common tools are mapped to standards, control hints, automation levels, risk levels, guardrails, dashboard panels, report sections, and stored-scan report imports. Nmap/Nikto/Nessus/OpenVAS/Burp/manual-line imports normalize into findings and persist to `scan_findings` plus `scan_external_evidence_sources` metadata when a stored scan is loaded; high-risk tools remain manual/restricted. See `frontend/EXTERNAL_TOOL_EVIDENCE.md`. **Nmap and Nikto now also have real tool-execution runners** — `engine: "nmap"`/`"nikto"` spawn the actual CLI as a subprocess in the worker (`backend/src/nmap.rs`, `backend/src/nikto.rs`), same authorization/scope gates as every other engine. Nessus/OpenVAS/Burp remain import-only (no free scriptable CLI for Nessus/Burp; OpenVAS deferred — would need a full sidecar platform, not a CLI).
+- Self-hosted OOB (out-of-band) callback server exists: `backend/src/oob.rs`, in-memory correlation store bundled into the `backend` binary (no new service/migration). Confirms blind SSRF/XXE/command-injection findings via a real callback (`/oob/cb/{token}`, `/oob/dtd/{token}`) instead of heuristics alone — upgrades matching findings to `confidence: "high"` with real evidence, or drops them if no callback arrives. Gated by `RULESCAN_OOB_BASE_URL`; unset disables it with zero behavior change. Only reachable from targets that can reach the configured base URL (compose-network-only by default; needs a public domain in front of `backend` for real internet-facing targets).
+- Structured JSON logs (`RULESCAN_LOG_FORMAT=json`), request-id propagation, per-scan tracing spans, and a hand-rolled `/metrics` Prometheus endpoint exist — see `backend/src/logging.rs`, `GET /metrics`.
 
 ### Important Files
 
@@ -92,6 +94,10 @@ GET    /api/scans/{scan_id}/report.md
 PATCH  /api/scans/{scan_id}/findings/{finding_id}
 GET    /api/engagements
 GET    /api/engagements/{engagement_id}
+GET    /api/internal/oob/hits
+GET    /metrics
+ANY    /oob/cb/{token}
+ANY    /oob/dtd/{token}
 ```
 
 Frontend proxy routes mirror these paths and enforce frontend session auth before forwarding the internal token to the backend.
@@ -142,10 +148,10 @@ Auth headers and login config are necessary for queued workers. They are skipped
 Before real multi-user production:
 
 - ~~encrypt auth material at rest~~ — done, see above
+- ~~add retention policy~~ — done: `RULESCAN_CREDENTIAL_RETENTION_DAYS`/`RULESCAN_CREDENTIAL_PURGE_INTERVAL_SECS`, `db.rs::purge_expired_credentials` nulls encrypted columns after a finished scan's retention window, `scan.credentials_purged` audit event per purge
 - add a `credential_profiles` table
-- rotate/delete credentials after scan completion
 - redact auth material from logs and evidence
-- add retention policy
+- **not applicable — this is a single-admin internal tool, not multi-tenant SaaS** (confirmed with the owner; drop any remaining "multi-user" framing in this doc)
 
 ### 4. ZAP Auth Is Not Implemented
 
@@ -322,23 +328,20 @@ Definition of done:
 
 - Analyst creates a target once, attaches scope/auth/profile, then runs repeat scans from that target. — partially done (can reuse an existing job via the picker; no standalone target/scope/auth profile entity yet)
 
-### Phase 6: Browser Crawling - Medium Priority
+### Phase 6: Browser Crawling — Done
 
-Goal: cover SPA/JS-heavy apps.
+Shipped, not a sidecar: Playwright/Chromium runs as a subprocess bundled directly
+in the `worker` image (`scripts/browser-discover.mjs` for route discovery,
+`scripts/dom-xss-probe.mjs` for confirmed-execution DOM XSS), invoked from
+`backend/src/scanner/browser.rs::run_browser_script`. React/Vue/Angular/Next
+client-side routes are discovered via `RULESCAN_BROWSER_DISCOVERY`; DOM XSS
+(fragment + query-param injection, execution-confirmed only) via
+`RULESCAN_DOM_XSS`. Both are timeout-bounded and graceful-degrade to a warning
+if Node/Playwright is missing, rather than crashing the worker.
 
-Design:
-
-- Playwright sidecar service or browser worker
-- scan option `crawlMode`: `http`, `browser`, `hybrid`
-- capture routes, network requests, forms, storage keys, console errors
-- optional screenshot evidence
-- all browser navigation must use `ScopePolicy`
-
-Definition of done:
-
-- React/Vue/Angular/Next client-side routes are discovered.
-- Browser timeout does not crash the worker.
-- Browser evidence is redacted before storage.
+Not done: screenshot evidence, and browser navigation isn't yet routed through
+a single `ScopePolicy` type (same-origin checks exist inline in the scripts —
+see item 2 above, "Scope Policy Needs To Be Centralized").
 
 ### Phase 7: Rule Engine And Rule Tests - Medium Priority
 

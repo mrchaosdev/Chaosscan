@@ -1,6 +1,6 @@
 # Chaos Roadmap
 
-> Last updated: 2026-07-06
+> Last updated: 2026-07-09
 
 This is the product roadmap. For deeper architecture details, see `UPGRADE_PLAN.md`.
 
@@ -14,9 +14,10 @@ Chaos is currently a working local-first web security assessment workbench:
 - PostgreSQL persistence
 - PostgreSQL-backed job queue
 - Docker Compose deployment
-- 83 baseline rules (check current count with `rules/baseline.json` — this has drifted a few times this document didn't keep up with)
+- 85 baseline rules (verified 2026-07-09; check current count with `rules/baseline.json` if this has drifted since)
 - Authenticated scans in the Chaos/rulescan engine
 - Optional OWASP ZAP engine for unauthenticated ZAP spider/ascan
+- Nmap and Nikto engines — real subprocess scans launched from the scan button (`engine: "nmap"`/`"nikto"`), not just report import
 - Jobs/Customers view for repeat scans and deduplicated findings
 - Evidence-backed findings with workflow fields
 - CVSS/CWE/OWASP badges and OWASP coverage line

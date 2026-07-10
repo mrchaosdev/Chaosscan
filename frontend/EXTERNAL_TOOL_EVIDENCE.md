@@ -3,10 +3,12 @@
 This document explains the external tool evidence catalog added to Chaos.
 
 The catalog turns common security tools into structured assessment evidence
-sources. It does **not** execute these tools yet. The main scan button runs only
-the Chaos/rulescan engine or the configured OWASP ZAP engine. Execution for
-other tools requires a hardened runner, per-tool guardrails, customer
-authorization, and audit logging.
+sources. **Nmap and Nikto are now real scan-button engines** (`backend/src/nmap.rs`,
+`backend/src/nikto.rs`) — selecting them launches a real subprocess scan through
+the worker, no upload needed. Every other tool in this catalog is still
+import-only: the main scan button otherwise runs the Chaos/rulescan engine or
+the configured OWASP ZAP engine. Execution for those remaining tools requires a
+hardened runner, per-tool guardrails, customer authorization, and audit logging.
 
 ## Purpose
 
@@ -67,8 +69,8 @@ Implemented now:
 
 | Tool | Current support |
 | --- | --- |
-| Nmap | XML import from `nmap -oX` output; imports open services as evidence findings. |
-| Nikto | Text output import plus best-effort JSON-like import. |
+| Nmap | **Live scan engine** (`engine: "nmap"`, unprivileged `-sT -Pn`) — plus XML import from `nmap -oX` output for reports run outside Chaos. |
+| Nikto | **Live scan engine** (`engine: "nikto"`) — plus text/best-effort JSON-like import for reports run outside Chaos. |
 | Nessus | `.nessus` XML import; imports non-info `ReportItem` findings. |
 | OpenVAS / Greenbone | XML result import; imports non-info results. |
 | Burp Suite | XML issue import plus best-effort JSON-like import. |
@@ -108,14 +110,22 @@ still work as temporary client-side report findings for quick triage.
 
 ## Automation Levels
 
+### Live engine
+
+Actually launched from the scan button as a controlled subprocess in the
+worker, with the same scope/authorization checks as every other engine.
+
+Examples:
+
+- Nmap (`-sT -Pn` unprivileged connect scan)
+- Nikto
+
 ### Connector candidate
 
 Good future target for import/API connector work.
 
 Examples:
 
-- Nmap
-- Nikto
 - Nessus
 - OpenVAS / Greenbone
 
@@ -162,7 +172,7 @@ Safe implementation path:
 3. Persist imported evidence in PostgreSQL. - done for stored scans via `scan_findings`.
 4. Add customer authorization metadata.
 5. Add audit logs. - done for stored-scan imports; extend to future runners/connectors.
-6. Add isolated runner only for low/medium-risk tools.
+6. Add isolated runner only for low/medium-risk tools. - done for Nmap/Nikto (subprocess in the worker, `authorized=true` enforced server-side, no extra container capabilities needed).
 7. Keep high-risk tools manual-only unless the product has a proper operator
    workflow and legal authorization records.
 

@@ -11,7 +11,7 @@ The goal is not to clone Acunetix one-to-one. The goal is a practical analyst wo
 - Frontend: Next.js 16, React 19, TypeScript
 - Database: PostgreSQL
 - Queue: PostgreSQL-backed scan jobs in `scan_runs`
-- Optional services: Redis provisioned for future broker/rate-limit work, OWASP ZAP daemon for ZAP engine scans
+- Optional services: Redis backs login rate-limiting (`frontend/lib/rate-limit.ts`, falls back to in-memory if unavailable) and is provisioned for future broker work, OWASP ZAP daemon for ZAP engine scans
 - Container: Docker Compose
 
 ## What Works Now
@@ -30,7 +30,8 @@ The goal is not to clone Acunetix one-to-one. The goal is a practical analyst wo
 - Frontend risk intelligence layer: risk score, top priorities, evidence readiness, affected URL counts, next actions, validation labels, and report export polish. See `frontend/RISK_INTELLIGENCE.md`.
 - Customer-facing assessment standards: predefined testing standards, scan preflight gates, standard checklist decisions, and report-ready process evidence. See `frontend/ASSESSMENT_STANDARDS.md`.
 - ISO 27001 Evidence Pack standard: creates technical vulnerability and application security evidence mapped to relevant ISO/IEC 27001:2022 Annex A control areas.
-- External report import and compatibility catalog: imports structured reports from Nmap, Nikto, Nessus, OpenVAS/Greenbone, and Burp Suite into stored findings plus source metadata. Other tools remain compatibility/manual-evidence references only; they are not launched by the scan button. See `frontend/EXTERNAL_TOOL_EVIDENCE.md`.
+- Nmap and Nikto engines: launched directly from the scan button (`engine: "nmap"` / `"nikto"`), run as subprocesses inside the worker, and produce stored findings the same as the Chaos/ZAP engines — no manual report upload needed for these two.
+- External report import and compatibility catalog: imports structured reports from Nessus, OpenVAS/Greenbone, and Burp Suite (plus Nmap/Nikto for reports run outside Chaos) into stored findings plus source metadata. See `frontend/EXTERNAL_TOOL_EVIDENCE.md`.
 - Authenticated scans in the Chaos/rulescan engine via:
   - custom headers (`Cookie`, `Authorization`, API keys)
   - login flow automation with same-origin login URL, hidden field capture, cookies, success/failure checks
@@ -40,7 +41,7 @@ The goal is not to clone Acunetix one-to-one. The goal is a practical analyst wo
 ## Important Caveats
 
 - Only run active checks on systems you are authorized to test. The API enforces `authorized=true` for active/ZAP profiles.
-- Auth material is needed by the worker. `custom_headers` and `login_config` are not returned in public API responses, but they are stored server-side for queued jobs. Encrypt credential material before real multi-user production.
+- Auth material is needed by the worker. `custom_headers` and `login_config` are not returned in public API responses, and are AES-256-GCM encrypted at rest when `RULESCAN_CREDENTIAL_KEY` is set (see `RULESCAN_CREDENTIAL_RETENTION_DAYS` below for automatic purge after a scan closes out).
 - ZAP does not yet apply RuleScan `customHeaders` or `login` config. Use the Chaos/rulescan engine for authenticated scans.
 - Browser-assisted discovery is best-effort and optional. It requires Node.js plus Playwright/Chromium on the backend or worker host; without that, Deep DAST falls back to the HTTP crawler and JS route mining.
 - `scanner.rs` is still a large monolith. Refactor into crawler/scope/http/evidence/check modules before adding many more rule families.
