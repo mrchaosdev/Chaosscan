@@ -735,6 +735,49 @@ fn stored_finding_to_core(finding: StoredScanFinding) -> crate::scanner::ScanFin
     }
 }
 
+/// One rule can legitimately fire on many URLs (e.g. a site-wide missing CSP
+/// header matches on every crawled page). Without this, the report listed
+/// one full block per (rule, URL) pair -- confirmed against a real report
+/// (lumens.fun, 2026-07-10) where CSP/Server-Version/Cache-Control each
+/// showed up 26-27 times for what is really one issue. Groups by rule id,
+/// preserving first-seen order (callers pre-sort by severity).
+struct FindingGroup<'a> {
+    representative: &'a StoredScanFinding,
+    urls: Vec<&'a str>,
+}
+
+fn group_findings_for_report(findings: &[StoredScanFinding]) -> Vec<FindingGroup<'_>> {
+    let mut order: Vec<&str> = Vec::new();
+    let mut by_id: std::collections::HashMap<&str, Vec<&StoredScanFinding>> =
+        std::collections::HashMap::new();
+    for finding in findings {
+        by_id
+            .entry(finding.id.as_str())
+            .or_insert_with(|| {
+                order.push(finding.id.as_str());
+                Vec::new()
+            })
+            .push(finding);
+    }
+    order
+        .into_iter()
+        .map(|id| {
+            let instances = &by_id[id];
+            let mut urls: Vec<&str> = Vec::new();
+            for finding in instances {
+                let url = finding.url.as_str();
+                if !urls.contains(&url) {
+                    urls.push(url);
+                }
+            }
+            FindingGroup {
+                representative: instances[0],
+                urls,
+            }
+        })
+        .collect()
+}
+
 fn render_markdown_report(report: &StoredScanReport) -> String {
     let mut output = String::new();
     output.push_str("# RuleScan Security Assessment Report\n\n");
@@ -772,7 +815,16 @@ fn render_markdown_report(report: &StoredScanReport) -> String {
         report.progress_percent, report.progress_phase
     ));
     output.push_str(&format!("**Pages crawled:** {}\n\n", report.pages.len()));
-    output.push_str(&format!("**Findings:** {}\n\n", report.findings.len()));
+    let groups = group_findings_for_report(&report.findings);
+    if groups.len() == report.findings.len() {
+        output.push_str(&format!("**Findings:** {}\n\n", report.findings.len()));
+    } else {
+        output.push_str(&format!(
+            "**Findings:** {} ({} unique)\n\n",
+            report.findings.len(),
+            groups.len()
+        ));
+    }
 
     if !report.external_evidence_sources.is_empty() {
         output.push_str("## Imported Evidence Sources\n\n");
@@ -794,21 +846,24 @@ fn render_markdown_report(report: &StoredScanReport) -> String {
 
     output.push_str("## Severity Summary\n\n");
     for severity in ["critical", "high", "medium", "low", "info"] {
-        let count = report
-            .findings
+        // Counts unique issues (one per rule id), not raw instances, so this
+        // stays consistent with the grouped finding list below.
+        let count = groups
             .iter()
-            .filter(|finding| finding.severity.eq_ignore_ascii_case(severity))
+            .filter(|group| group.representative.severity.eq_ignore_ascii_case(severity))
             .count();
         output.push_str(&format!("- **{}:** {}\n", title_case(severity), count));
     }
 
     output.push_str("\n## Findings\n\n");
-    if report.findings.is_empty() {
+    if groups.is_empty() {
         output.push_str("No findings were recorded in this scan.\n");
         return output;
     }
 
-    for (index, finding) in report.findings.iter().enumerate() {
+    const MAX_URLS_SHOWN: usize = 15;
+    for (index, group) in groups.iter().enumerate() {
+        let finding = group.representative;
         output.push_str(&format!(
             "### {}. {} [{}]\n\n",
             index + 1,
@@ -817,7 +872,20 @@ fn render_markdown_report(report: &StoredScanReport) -> String {
         ));
         output.push_str(&format!("- **Workflow:** `{}`\n", finding.workflow_status));
         output.push_str(&format!("- **Confidence:** {}\n", finding.confidence));
-        output.push_str(&format!("- **URL:** `{}`\n", finding.url));
+        if group.urls.len() == 1 {
+            output.push_str(&format!("- **URL:** `{}`\n", group.urls[0]));
+        } else {
+            output.push_str(&format!("- **Affected URLs ({}):**\n", group.urls.len()));
+            for url in group.urls.iter().take(MAX_URLS_SHOWN) {
+                output.push_str(&format!("  - `{url}`\n"));
+            }
+            if group.urls.len() > MAX_URLS_SHOWN {
+                output.push_str(&format!(
+                    "  - ...and {} more\n",
+                    group.urls.len() - MAX_URLS_SHOWN
+                ));
+            }
+        }
         output.push_str(&format!(
             "- **Location:** {}\n",
             finding.parameter.as_deref().unwrap_or(&finding.location)
@@ -836,9 +904,11 @@ fn render_markdown_report(report: &StoredScanReport) -> String {
         output.push('\n');
     }
 
-    let evidence_entries: Vec<(usize, &StoredScanFinding)> = report
-        .findings
+    // Evidence for the representative instance only, per group -- numbered
+    // to match the finding list above, not the raw (pre-grouping) instances.
+    let evidence_entries: Vec<(usize, &StoredScanFinding)> = groups
         .iter()
+        .map(|group| group.representative)
         .enumerate()
         .filter(|(_, finding)| {
             finding.evidence_request.is_some() || finding.evidence_response.is_some()

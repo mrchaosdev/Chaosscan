@@ -1,7 +1,11 @@
 ﻿use std::{collections::HashSet, time::Duration};
 
-use reqwest::{header::SET_COOKIE, Client};
+use reqwest::{
+    header::{HeaderMap, SET_COOKIE},
+    Client,
+};
 use scraper::{Html, Selector};
+use url::Url;
 
 use crate::rules::{Rule, RuleMode, RuleSet};
 
@@ -49,6 +53,52 @@ pub(super) fn evaluate_passive_rules(page: &PageSnapshot, rules: &RuleSet) -> Ve
             "email_disclosure" => check_email_disclosure(page, rule, &mut findings),
             "internal_path_disclosure" => check_internal_path_disclosure(page, rule, &mut findings),
             "sensitive_data_exposure" => check_sensitive_data_exposure(page, rule, &mut findings),
+            _ => {}
+        }
+    }
+
+    findings
+}
+
+/// Runs the subset of passive checks that make sense against a raw
+/// JavaScript bundle's text -- not the full `evaluate_passive_rules` set,
+/// since checks like missing-security-header or CSRF-token-detection are
+/// meaningless outside an HTML response.
+///
+/// Exists because `should_crawl_url` (crawler.rs) deliberately excludes
+/// `.js`/`.mjs` and `/_next/static/`, `/static/`, `/assets/` paths from the
+/// main page queue, so passive checks never used to see bundled client-side
+/// code at all -- exactly where an AI-assisted/"vibe coded" app is most
+/// likely to have a hardcoded API key or push a JWT into localStorage,
+/// since that's where 100% of its client logic lives. `discover_asset_routes`
+/// already fetches a handful of same-origin JS assets per page (to mine
+/// embedded API routes from them); this reuses that same fetched body
+/// instead of discarding it after route-mining.
+pub(super) fn evaluate_passive_rules_for_asset(
+    asset_url: &Url,
+    body: &str,
+    rules: &RuleSet,
+) -> Vec<ScanFinding> {
+    let snapshot = PageSnapshot {
+        url: asset_url.clone(),
+        status: 200,
+        headers: HeaderMap::new(),
+        body: body.to_string(),
+        title: String::new(),
+        links: 0,
+        forms: Vec::new(),
+        assets: Vec::new(),
+    };
+    let mut findings = Vec::new();
+
+    for rule in rules
+        .rules
+        .iter()
+        .filter(|rule| rule.enabled && rule.mode == RuleMode::Passive)
+    {
+        match rule.check.as_str() {
+            "sensitive_data_exposure" => check_sensitive_data_exposure(&snapshot, rule, &mut findings),
+            "jwt_storage_detect" => check_jwt_storage_detect(&snapshot, rule, &mut findings),
             _ => {}
         }
     }

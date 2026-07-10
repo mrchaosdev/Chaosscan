@@ -192,7 +192,6 @@ button {
 }
 
 .brandBlock,
-.railStatus,
 .railItem,
 .urlField,
 .engineField,
@@ -232,9 +231,7 @@ button {
 }
 
 .brandBlock strong,
-.brandBlock span,
-.railStatus strong,
-.railStatus span {
+.brandBlock span {
   display: block;
 }
 
@@ -244,8 +241,7 @@ button {
   letter-spacing: -0.1px;
 }
 
-.brandBlock span,
-.railStatus span {
+.brandBlock span {
   color: #8b9bab;
   font-size: 11px;
   letter-spacing: 0.3px;
@@ -337,12 +333,6 @@ a.railItem {
   color: #adbac8;
 }
 
-.railStatus {
-  gap: 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  padding-top: 14px;
-}
-
 .stateDot {
   width: 10px;
   height: 10px;
@@ -406,6 +396,43 @@ a.railItem {
   overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 13px;
+}
+
+/* Was tucked at the bottom of the sidebar (`.railStatus`) where it went
+   mostly unnoticed -- moved directly under the page title/target, which is
+   where a user's eyes actually land, so "scan is running / done / errored"
+   is immediately visible instead of requiring a scroll down the rail. */
+.pageStatus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  margin-top: 8px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-soft);
+}
+
+.pageStatus .stateDot {
+  flex-shrink: 0;
+  margin-top: 0;
+}
+
+.pageStatus strong {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 750;
+}
+
+.pageStatus .pageStatusMeta {
+  display: inline;
+  margin-top: 0;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11.5px;
+  letter-spacing: 0.2px;
 }
 
 .scanCommand {
@@ -1780,6 +1807,8 @@ a.railItem {
 }
 
 .findingsTable {
+  display: flex;
+  flex-direction: column;
   min-height: 540px;
   background: var(--surface);
 }
@@ -1798,6 +1827,7 @@ a.railItem {
 }
 
 .tableHead {
+  flex-shrink: 0;
   min-height: 36px;
   border-bottom: 1px solid var(--line);
   background: var(--panel-soft);
@@ -1923,6 +1953,17 @@ code {
 .findingDetail h3 {
   font-size: 16px;
   line-height: 1.35;
+}
+
+.findingImpact {
+  margin: -4px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 .tabs {
@@ -2262,9 +2303,11 @@ code {
 
 .emptyState {
   display: grid;
+  flex: 1;
   min-height: 280px;
   place-items: center;
-  gap: 8px;
+  align-content: center;
+  gap: 10px;
   padding: 24px;
   text-align: center;
 }
@@ -2273,9 +2316,31 @@ code {
   color: var(--low);
 }
 
+.emptyStateIcon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+
+.emptyState.success .emptyStateIcon {
+  background: var(--low-bg);
+  color: var(--low);
+}
+
+.emptyState.muted .emptyStateIcon {
+  background: var(--panel-soft);
+  color: var(--muted);
+}
+
 .emptyState strong {
   color: var(--ink);
-  font-size: 15px;
+  font-size: 16px;
+  font-weight: 800;
 }
 
 .emptyState.success strong {
@@ -2284,10 +2349,10 @@ code {
 
 .emptyState span,
 .emptyState em {
-  max-width: 520px;
+  max-width: 420px;
   color: var(--muted);
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .emptyState em {
@@ -2681,10 +2746,6 @@ code {
 
   .railNav {
     grid-template-columns: repeat(3, max-content);
-  }
-
-  .railStatus {
-    margin-top: 18px;
   }
 
   .commandBar,

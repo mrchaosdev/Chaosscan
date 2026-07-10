@@ -19,7 +19,7 @@ import { useParams, useRouter } from "next/navigation";
 import { NavRail } from "@/components/NavRail";
 import { Pagination } from "@/components/Pagination";
 import { downloadBlob, renderHtmlReport, renderMarkdownReport } from "@/lib/report";
-import { OWASP_LABELS, cvssLabel, cweFor, owaspFor } from "@/lib/taxonomy";
+import { OWASP_LABELS, cvssLabel, cweFor, impactFor, owaspFor } from "@/lib/taxonomy";
 import type {
   AggregatedFinding,
   EngagementDetail,
@@ -539,6 +539,7 @@ function JobFindingDetail({
 
   const owasp = owaspFor(finding.id);
   const cwe = cweFor(finding.id);
+  const impact = impactFor(finding.id);
 
   async function saveWorkflow() {
     setSaving(true);
@@ -568,6 +569,7 @@ function JobFindingDetail({
         {owasp && <span className="taxTag">OWASP {owasp}</span>}
       </div>
       <h3>{finding.title}</h3>
+      {impact && <p className="findingImpact">{impact}</p>}
       <dl>
         <div><dt>URL</dt><dd><code>{finding.url}</code></dd></div>
         <div><dt>Location</dt><dd>{finding.parameter ?? finding.location}</dd></div>

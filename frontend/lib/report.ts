@@ -8,7 +8,7 @@ import {
   buildStandardChecklist,
   type AssessmentStandardId,
 } from "@/lib/standards";
-import { cvssLabel, cweFor, owaspFor } from "@/lib/taxonomy";
+import { cvssLabel, cweFor, impactFor, owaspFor } from "@/lib/taxonomy";
 import type { ScanReport, StoredScanReport } from "@/lib/types";
 
 export type ExternalEvidenceSummary = {
@@ -33,6 +33,42 @@ const REPORT_SEV: Record<string, { fg: string; bg: string; label: string }> = {
   info:     { fg: "#1d4ed8", bg: "#e8effd", label: "Info" }
 };
 
+type ReportFindingGroup = {
+  id: string;
+  representative: import("@/lib/types").ScanFinding;
+  urls: string[];
+  instances: import("@/lib/types").ScanFinding[];
+};
+
+/**
+ * One rule can legitimately fire on many URLs (e.g. a site-wide missing CSP
+ * header matches on every crawled page). Exported reports used to list one
+ * full block per (rule, URL) pair, so a single real issue on a 27-page site
+ * turned into 27 near-identical blocks -- confirmed against a real report
+ * (lumens.fun, 2026-07-10) where CSP/Server-Version/Cache-Control each
+ * showed up 26-27 times. Groups by rule id instead, same key the Jobs
+ * dashboard already groups by (`customers/[id]/page.tsx`'s `FindingGroup`),
+ * so the "affected URLs" count here matches what that view already shows.
+ */
+function groupFindingsForReport(
+  findings: import("@/lib/types").ScanFinding[]
+): ReportFindingGroup[] {
+  const order: string[] = [];
+  const byId = new Map<string, import("@/lib/types").ScanFinding[]>();
+  for (const finding of findings) {
+    if (!byId.has(finding.id)) {
+      byId.set(finding.id, []);
+      order.push(finding.id);
+    }
+    byId.get(finding.id)!.push(finding);
+  }
+  return order.map((id) => {
+    const instances = byId.get(id)!;
+    const urls = Array.from(new Set(instances.map((f) => f.url)));
+    return { id, representative: instances[0], urls, instances };
+  });
+}
+
 export function downloadBlob(blob: Blob, filename: string) {
   const url    = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -52,12 +88,20 @@ export function renderHtmlReport(
     externalEvidenceSources?: ExternalEvidenceSummary[];
   } = {}
 ) {
+  // Severity chips/bar summarize *unique* issues (one rule = one count,
+  // however many URLs it hit) so they stay consistent with the grouped
+  // finding list below -- riskSnapshot below intentionally still scores off
+  // every raw instance, since a header missing on 27 pages is genuinely
+  // riskier than on 1, even though it's reported as a single finding.
+  const groups = groupFindingsForReport(
+    [...report.findings].sort((a, b) => (severityOrder[b.severity] ?? 0) - (severityOrder[a.severity] ?? 0))
+  );
   const order = ["critical", "high", "medium", "low", "info"] as const;
   const counts = order.reduce<Record<string, number>>((acc, s) => {
-    acc[s] = report.findings.filter((f) => f.severity === s).length;
+    acc[s] = groups.filter((g) => g.representative.severity === s).length;
     return acc;
   }, {});
-  const total = report.findings.length;
+  const total = groups.length;
   const riskSnapshot = buildRiskSnapshot(report.findings, report.pages);
   const riskColors: Record<RiskLevel, string> = {
     clean: "#15803d",
@@ -98,17 +142,22 @@ export function renderHtmlReport(
         <div style="font-size:26px;font-weight:800;margin-top:4px;color:${counts[s] > 0 ? REPORT_SEV[s].fg : "#c3cad3"}">${counts[s]}</div>
       </div>`).join("");
 
-  const sorted = [...report.findings].sort(
-    (a, b) => (severityOrder[b.severity] ?? 0) - (severityOrder[a.severity] ?? 0)
-  );
-
-  const findingCards = sorted.length === 0
+  const MAX_URLS_SHOWN = 15;
+  const findingCards = groups.length === 0
     ? `<div style="border:1px solid #bfe6cd;background:#e9f9ef;border-radius:10px;padding:22px;text-align:center;color:#15803d;font-weight:600">No security issues were detected during this scan.</div>`
-    : sorted.map((f, i) => {
+    : groups.map((group, i) => {
+      const f = group.representative;
       const sv = REPORT_SEV[f.severity] ?? REPORT_SEV.info;
       const refs = (f.references ?? []).length
         ? `<div class="fld"><div class="lbl">References</div><div style="font-size:12px;color:#1d4ed8;word-break:break-all">${f.references.map((r) => escapeHtml(r)).join(" · ")}</div></div>`
         : "";
+      const impact = impactFor(f.id);
+      const impactField = impact
+        ? `<div class="fld"><div class="lbl">Impact</div><div class="val">${escapeHtml(impact)}</div></div>`
+        : "";
+      const urlField = group.urls.length === 1
+        ? `<div class="fld"><div class="lbl">URL</div><div class="val" style="word-break:break-all">${escapeHtml(group.urls[0])}</div></div>`
+        : `<div class="fld"><div class="lbl">Affected URLs (${group.urls.length})</div><div class="val" style="word-break:break-all">${group.urls.slice(0, MAX_URLS_SHOWN).map((u) => escapeHtml(u)).join("<br/>")}${group.urls.length > MAX_URLS_SHOWN ? `<br/>…and ${group.urls.length - MAX_URLS_SHOWN} more` : ""}</div></div>`;
       return `
       <div class="card">
         <div class="cardHead" style="background:${sv.fg}">
@@ -117,10 +166,11 @@ export function renderHtmlReport(
         </div>
         <div class="cardBody">
           <div class="grid2">
-            <div class="fld"><div class="lbl">URL</div><div class="val" style="word-break:break-all">${escapeHtml(f.url)}</div></div>
+            ${urlField}
             <div class="fld"><div class="lbl">Location</div><div class="val">${escapeHtml(f.location ?? "—")}${f.parameter ? " → " + escapeHtml(f.parameter) : ""}</div></div>
           </div>
           <div class="fld"><div class="lbl">Confidence</div><div class="val" style="text-transform:capitalize">${escapeHtml(f.confidence ?? "—")}</div></div>
+          ${impactField}
           <div class="fld"><div class="lbl">Evidence</div><pre class="ev">${escapeHtml(f.evidence ?? "—")}</pre></div>
           <div class="fld"><div class="lbl">Remediation</div><div class="val">${escapeHtml(f.remediation ?? "—")}</div></div>
           ${refs}
@@ -176,8 +226,10 @@ export function renderHtmlReport(
         </div>
       </div>` : "";
 
-  const evidenceEntries = sorted
-    .map((f, i) => ({ f, num: i + 1 }))
+  // Evidence for the representative instance only, per group -- numbered to
+  // match the finding cards above, not the raw (pre-grouping) instance list.
+  const evidenceEntries = groups
+    .map((group, i) => ({ f: group.representative, num: i + 1 }))
     .filter(({ f }) => f.evidenceRequest || f.evidenceResponse);
 
   const evidenceAppendix = evidenceEntries.length === 0 ? "" : `
@@ -394,6 +446,9 @@ export function renderMarkdownReport(
 ) {
   const riskSnapshot = buildRiskSnapshot(report.findings, report.pages);
   const standardChecklist = buildStandardChecklist(standardId, report, scan, { hasAuthMaterial });
+  const groups = groupFindingsForReport(
+    [...report.findings].sort((a, b) => (severityOrder[b.severity] ?? 0) - (severityOrder[a.severity] ?? 0))
+  );
   const lines = [
     "# Chaos Security Assessment Report",
     "",
@@ -407,7 +462,7 @@ export function renderMarkdownReport(
     `**Started:** ${report.startedAt || "n/a"}`,
     `**Finished:** ${report.finishedAt || "n/a"}`,
     `**URLs:** ${report.pages.length}`,
-    `**Findings:** ${report.findings.length}`,
+    `**Findings:** ${report.findings.length}${report.findings.length !== groups.length ? ` (${groups.length} unique)` : ""}`,
     "",
     "## Scope & Methodology",
     "",
@@ -459,12 +514,14 @@ export function renderMarkdownReport(
     ""
   ];
 
-  if (report.findings.length === 0) {
+  if (groups.length === 0) {
     lines.push("No findings were recorded.");
     return lines.join("\n");
   }
 
-  report.findings.forEach((finding, index) => {
+  const MAX_URLS_SHOWN = 15;
+  groups.forEach((group, index) => {
+    const finding = group.representative;
     lines.push(`### ${index + 1}. ${finding.title} [${finding.severity.toUpperCase()}]`);
     lines.push("");
     lines.push(`- **Workflow:** \`${finding.workflowStatus ?? "new"}\``);
@@ -473,7 +530,16 @@ export function renderMarkdownReport(
     if (owaspFor(finding.id)) lines.push(`- **OWASP:** ${owaspFor(finding.id)}`);
     lines.push(`- **Confidence:** ${finding.confidence}`);
     lines.push(`- **Validation:** ${validationLabel(finding)}`);
-    lines.push(`- **URL:** \`${finding.url}\``);
+    if (impactFor(finding.id)) lines.push(`- **Impact:** ${impactFor(finding.id)}`);
+    if (group.urls.length === 1) {
+      lines.push(`- **URL:** \`${group.urls[0]}\``);
+    } else {
+      lines.push(`- **Affected URLs (${group.urls.length}):**`);
+      group.urls.slice(0, MAX_URLS_SHOWN).forEach((u) => lines.push(`  - \`${u}\``));
+      if (group.urls.length > MAX_URLS_SHOWN) {
+        lines.push(`  - ...and ${group.urls.length - MAX_URLS_SHOWN} more`);
+      }
+    }
     lines.push(`- **Location:** ${finding.parameter ?? finding.location}`);
     lines.push(`- **Evidence:** ${finding.evidence}`);
     lines.push(`- **Remediation:** ${finding.remediation}`);
@@ -486,8 +552,10 @@ export function renderMarkdownReport(
     lines.push("");
   });
 
-  const evidenceEntries = report.findings
-    .map((f, i) => ({ f, num: i + 1 }))
+  // Evidence for the representative instance only, per group -- numbered to
+  // match the finding list above, not the raw (pre-grouping) instance list.
+  const evidenceEntries = groups
+    .map((group, i) => ({ f: group.representative, num: i + 1 }))
     .filter(({ f }) => f.evidenceRequest || f.evidenceResponse);
   if (evidenceEntries.length > 0) {
     lines.push("## Evidence Appendix");

@@ -18,9 +18,7 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
-  Square,
-  Trash2,
-  Upload
+  Square
 } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { NavRail } from "@/components/NavRail";
@@ -41,17 +39,7 @@ import {
   type AssessmentStandardId,
   validateStandardPreflight
 } from "@/lib/standards";
-import {
-  automationLabel,
-  riskLabel as externalToolRiskLabel,
-  toolEvidenceForStandard
-} from "@/lib/external-tools";
-import {
-  parseExternalEvidence,
-  supportedImportTools,
-  type ExternalEvidenceImport
-} from "@/lib/evidence-import";
-import { cvssLabel, cweFor, owaspFor } from "@/lib/taxonomy";
+import { cvssLabel, cweFor, impactFor, owaspFor } from "@/lib/taxonomy";
 import {
   downloadBlob,
   renderHtmlReport,
@@ -137,6 +125,18 @@ export default function Home() {
   // Collapsed by default so a quick scan doesn't front-load six compliance
   // fields; starts expanded if a job was already picked (e.g. arriving via
   // the Jobs page "Run new scan" link, which prefills these via ?query params).
+  //
+  // This lazy initializer legitimately differs between the server render
+  // (window is undefined, so always `false`) and the client's first render
+  // (reads the real URL). That's only safe here because the panel this
+  // gates is now *always* rendered and toggled via CSS (see `jobPanel`
+  // below), not conditional JSX -- a text/attribute-level mismatch, which
+  // React repairs with a warning, not a crash. It was NOT safe when this
+  // gated `{jobExpanded && <div>...</div>}` directly: that made the
+  // client's first render produce a different DOM *shape* than the server
+  // (a whole extra subtree instead of nothing), which crashes React's
+  // hydration reconciliation (`insertBefore ... not a child of this node`)
+  // instead of just warning.
   const [jobExpanded, setJobExpanded] = useState(() =>
     Boolean(engagementId || customerName || engagementName || authorizedBy || scopeHostsText || scopeNotes)
   );
@@ -149,9 +149,6 @@ export default function Home() {
   const [historyEnabled, setHistoryEnabled] = useState(false);
   const [history, setHistory]         = useState<ScanRunSummary[]>([]);
   const [selectedFindingKey, setSelectedFindingKey] = useState<string | null>(null);
-  const [externalToolId, setExternalToolId] = useState("nmap");
-  const [externalImports, setExternalImports] = useState<ExternalEvidenceImport[]>([]);
-  const [externalImportMessage, setExternalImportMessage] = useState("");
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("all");
   const [query, setQuery]             = useState("");
   const [sortMode, setSortMode]       = useState<SortMode>("severity");
@@ -282,20 +279,9 @@ export default function Home() {
     () => buildStandardChecklist(assessmentStandard, report, currentScan, { hasAuthMaterial }),
     [assessmentStandard, currentScan, hasAuthMaterial, report]
   );
-  const externalToolEvidence = useMemo(
-    () => toolEvidenceForStandard(assessmentStandard),
-    [assessmentStandard]
-  );
-  const importToolOptions = useMemo(() => supportedImportTools(), []);
   const externalEvidenceSummaries = useMemo(
-    () => currentScan?.id
-      ? (currentScan.externalEvidenceSources ?? []).map(externalSourceToSummary)
-      : externalImports.map(externalImportToSummary),
-    [currentScan, externalImports]
-  );
-  const externalImportFindingCount = useMemo(
-    () => externalEvidenceSummaries.reduce((sum, item) => sum + item.insertedFindingCount, 0),
-    [externalEvidenceSummaries]
+    () => (currentScan?.externalEvidenceSources ?? []).map(externalSourceToSummary),
+    [currentScan]
   );
   const standardPreflightIssues = useMemo(
     () => validateStandardPreflight(assessmentStandard, {
@@ -402,8 +388,6 @@ export default function Home() {
     setReport(defaultReport);
     setCurrentScan(null);
     setSelectedFindingKey(null);
-    setExternalImports([]);
-    setExternalImportMessage("");
     setFindingsPage(1);
 
     try {
@@ -479,8 +463,6 @@ export default function Home() {
     setCanceling(false);
     setMessage("Loading report");
     setSelectedFindingKey(null);
-    setExternalImports([]);
-    setExternalImportMessage("");
 
     try {
       const res     = await fetch(`/api/scans/${scanId}`, { cache: "no-store" });
@@ -554,71 +536,6 @@ export default function Home() {
     win.document.close();
   }
 
-  async function importExternalEvidence(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = "";
-    if (!file) return;
-
-    try {
-      const raw = await file.text();
-      const parsed = parseExternalEvidence(externalToolId, file.name, raw);
-      setExternalImports((previous) => [parsed, ...previous]);
-      setExternalImportMessage(
-        parsed.findingCount > 0
-          ? `Imported ${parsed.findingCount} finding${parsed.findingCount === 1 ? "" : "s"} from ${parsed.toolName}`
-          : `No findings imported from ${parsed.toolName}`
-      );
-
-      if (parsed.findingCount > 0) {
-        if (currentScan?.id) {
-          const response = await fetch(`/api/scans/${currentScan.id}/external-findings`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              toolId: parsed.toolId,
-              toolName: parsed.toolName,
-              fileName: parsed.fileName,
-              warnings: parsed.warnings,
-              findings: parsed.findings
-            })
-          });
-          const payload = (await response.json()) as StoredScanReport & { error?: string };
-          if (!response.ok) throw new Error(payload.error ?? "Could not persist imported evidence");
-          setCurrentScan(payload);
-          setReport(storedToReport(payload));
-          const latestSource = payload.externalEvidenceSources?.[0];
-          const insertedCount = latestSource?.insertedFindingCount ?? parsed.findingCount;
-          setExternalImportMessage(
-            `Persisted ${insertedCount}/${parsed.findingCount} imported finding${parsed.findingCount === 1 ? "" : "s"} from ${parsed.toolName}`
-          );
-        } else {
-          const now = new Date().toISOString();
-          setReport((previous) => ({
-            ...previous,
-            target: previous.target || target || `external://${parsed.toolId}`,
-            startedAt: previous.startedAt || now,
-            finishedAt: previous.finishedAt || now,
-            findings: [...previous.findings, ...parsed.findings]
-          }));
-          setStatus((previous) => previous === "idle" ? "done" : previous);
-        }
-        setFindingsPage(1);
-      }
-    } catch (error) {
-      setExternalImportMessage(error instanceof Error ? error.message : "Could not import external evidence");
-    }
-  }
-
-  function clearExternalEvidence() {
-    setExternalImports([]);
-    setExternalImportMessage("");
-    if (currentScan?.id) return;
-    setReport((previous) => ({
-      ...previous,
-      findings: previous.findings.filter((finding) => !finding.instanceId?.startsWith("external-"))
-    }));
-  }
-
   function replaceFinding(updated: ScanFinding) {
     setReport((previous) => ({
       ...previous,
@@ -663,13 +580,6 @@ export default function Home() {
           </div>
         )}
       </div>
-      <div className="railStatus">
-        <span className={`stateDot ${status}`} />
-        <div>
-          <strong>{message}</strong>
-          <span>{historyEnabled ? "PostgreSQL" : "Memory"}</span>
-        </div>
-      </div>
     </>
   );
 
@@ -682,6 +592,11 @@ export default function Home() {
           <div className="pageTitle">
             <h1>Security Assessment</h1>
             <span>{report.target || "No active report"}</span>
+            <div className="pageStatus">
+              <span className={`stateDot ${status}`} />
+              <strong>{message}</strong>
+              <span className="pageStatusMeta">{historyEnabled ? "PostgreSQL" : "Memory"}</span>
+            </div>
           </div>
 
           <form className="scanCommand" onSubmit={submitScan}>
@@ -944,8 +859,14 @@ export default function Home() {
               </div>
             )}
 
-            {jobExpanded && (
-              <div className="authPanel jobPanel">
+            {
+              // Always rendered (never conditional JSX) so hydration never
+              // has to reconcile a subtree the server didn't render -- see
+              // `jobExpanded`'s declaration above for why. `hidden` is a
+              // plain DOM attribute, so this is a text/attribute-level
+              // mismatch at worst, not a DOM-shape one.
+            }
+            <div className="authPanel jobPanel" hidden={!jobExpanded}>
                 <div className="authPanelLabel">
                   <Briefcase size={13} aria-hidden="true" />
                   <span>Job &amp; Compliance</span>
@@ -1018,8 +939,7 @@ export default function Home() {
                     />
                   </label>
                 </div>
-              </div>
-            )}
+            </div>
           </form>
         </header>
 
@@ -1093,90 +1013,6 @@ export default function Home() {
               ))}
             </div>
           ) : null}
-        </section>
-
-        <section className="toolEvidencePanel evidenceImportPanel" aria-label="External report import">
-          <div className="toolEvidenceIntro">
-            <span>Report Import</span>
-            <strong>External tools are not run by Scan</strong>
-            <p>Run Chaos or ZAP from this page. Upload external reports only when those tools were run separately under the engagement scope.</p>
-            <p className="toolEvidenceDisclaimer">
-              Imports add evidence to the current report; they do not launch network scanners, exploitation tools,
-              brute forcing, packet capture, or password cracking.
-            </p>
-          </div>
-          <div className="toolEvidenceGrid">
-            {externalToolEvidence.slice(0, 8).map((tool) => (
-              <div className={`toolEvidenceCard risk-${tool.risk}`} key={tool.id} title={tool.guardrail}>
-                <span>{tool.group}</span>
-                <strong>{tool.name}</strong>
-                <em>{automationLabel(tool.automation)} · {externalToolRiskLabel(tool.risk)} risk</em>
-              </div>
-            ))}
-          </div>
-          <div className="externalImportBox">
-            <div className="externalImportHead">
-              <div>
-                <span>Import Structured Report</span>
-                <strong>{externalImportFindingCount} imported findings</strong>
-              </div>
-              {externalImports.length > 0 && (
-                <button
-                  className="iconButton"
-                  onClick={clearExternalEvidence}
-                  title={currentScan?.id ? "Clear import summary" : "Clear imported evidence"}
-                  type="button"
-                >
-                  <Trash2 size={16} aria-hidden="true" />
-                </button>
-              )}
-            </div>
-            <div className="externalImportControls">
-              <label>
-                <span>Source</span>
-                <select value={externalToolId} onChange={(event) => setExternalToolId(event.target.value)}>
-                  {importToolOptions.map((tool) => (
-                    <option key={tool.id} value={tool.id}>{tool.name}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="importFileButton">
-                <Upload size={15} aria-hidden="true" />
-                <span>Upload Report</span>
-                <input
-                  accept=".xml,.nessus,.json,.txt,.csv,.log"
-                  onChange={(event) => void importExternalEvidence(event)}
-                  type="file"
-                />
-              </label>
-            </div>
-            {externalImportMessage && <div className="externalImportMessage">{externalImportMessage}</div>}
-            {externalImports[0]?.warnings.length ? (
-              <div className="externalImportWarning">{externalImports[0].warnings[0]}</div>
-            ) : null}
-            {externalEvidenceSummaries.length > 0 && (
-              <div className="externalImportList">
-                {externalEvidenceSummaries.slice(0, 4).map((item) => (
-                  <span key={item.id}>
-                    {item.toolName}: {item.insertedFindingCount}/{item.submittedFindingCount} from {item.fileName}
-                    {item.warningCount > 0 ? ` (${item.warningCount} warning${item.warningCount === 1 ? "" : "s"})` : ""}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-          <details className="toolEvidenceCatalog">
-            <summary>Compatible evidence sources for {selectedStandard.shortLabel}</summary>
-            <div className="toolEvidenceGrid">
-              {externalToolEvidence.map((tool) => (
-                <div className={`toolEvidenceCard risk-${tool.risk}`} key={tool.id} title={tool.guardrail}>
-                  <span>{tool.group}</span>
-                  <strong>{tool.name}</strong>
-                  <em>{automationLabel(tool.automation)} - {externalToolRiskLabel(tool.risk)} risk</em>
-                </div>
-              ))}
-            </div>
-          </details>
         </section>
 
         <section className="riskPanel" aria-label="Risk intelligence">
@@ -1296,29 +1132,14 @@ export default function Home() {
                 <span>Location</span>
               </div>
 
-              {findingsPageItems.map((finding, index) => {
-                const index_ = (findingsPage - 1) * FINDINGS_PAGE_SIZE + index;
-                const key = findingKey(finding, index_);
-                return (
-                  <button
-                    className={`findingRecord findingRecordCvss ${selectedFinding === finding ? "selected" : ""}`}
-                    key={key}
-                    onClick={() => setSelectedFindingKey(key)}
-                    type="button"
-                  >
-                    <SeverityBadge severity={finding.severity} />
-                    <div className="findingName">
-                      <strong>{finding.title}</strong>
-                      <code>{finding.url}</code>
-                    </div>
-                    <span className={`cvssCell sev-${String(finding.severity).toLowerCase()}`}>{cvssLabel(finding.severity)}</span>
-                    <span className="confidence">{finding.confidence}</span>
-                    <span className="location">{finding.parameter ?? finding.location}</span>
-                  </button>
-                );
-              })}
-
-              {visibleFindings.length === 0 && (
+              {status === "running" || status === "canceling" ? (
+                // Findings stream in via 1s polling while a scan is active,
+                // so rendering the live-growing table here made the whole
+                // page height jump every poll tick for the entire scan
+                // duration -- jarring, not just a cosmetic nit. Show one
+                // stable state (the EmptyState "Scanning" block, fixed
+                // min-height) for the whole run instead, and reveal the
+                // real table in one clean transition once it settles.
                 <EmptyState
                   activeChecks={report.options.activeChecks}
                   engine={report.options.engine ?? "rulescan"}
@@ -1327,15 +1148,50 @@ export default function Home() {
                   pagesCrawled={reportPages.length}
                   status={status}
                 />
-              )}
+              ) : (
+                <>
+                  {findingsPageItems.map((finding, index) => {
+                    const index_ = (findingsPage - 1) * FINDINGS_PAGE_SIZE + index;
+                    const key = findingKey(finding, index_);
+                    return (
+                      <button
+                        className={`findingRecord findingRecordCvss ${selectedFinding === finding ? "selected" : ""}`}
+                        key={key}
+                        onClick={() => setSelectedFindingKey(key)}
+                        type="button"
+                      >
+                        <SeverityBadge severity={finding.severity} />
+                        <div className="findingName">
+                          <strong>{finding.title}</strong>
+                          <code>{finding.url}</code>
+                        </div>
+                        <span className={`cvssCell sev-${String(finding.severity).toLowerCase()}`}>{cvssLabel(finding.severity)}</span>
+                        <span className="confidence">{finding.confidence}</span>
+                        <span className="location">{finding.parameter ?? finding.location}</span>
+                      </button>
+                    );
+                  })}
 
-              <Pagination
-                page={findingsPage}
-                totalPages={findingsTotalPages}
-                total={visibleFindings.length}
-                pageSize={FINDINGS_PAGE_SIZE}
-                onChange={setFindingsPage}
-              />
+                  {visibleFindings.length === 0 && (
+                    <EmptyState
+                      activeChecks={report.options.activeChecks}
+                      engine={report.options.engine ?? "rulescan"}
+                      hasReport={reportFindings.length > 0}
+                      maxPages={report.options.maxPages}
+                      pagesCrawled={reportPages.length}
+                      status={status}
+                    />
+                  )}
+
+                  <Pagination
+                    page={findingsPage}
+                    totalPages={findingsTotalPages}
+                    total={visibleFindings.length}
+                    pageSize={FINDINGS_PAGE_SIZE}
+                    onChange={setFindingsPage}
+                  />
+                </>
+              )}
             </div>
           </section>
 
@@ -1361,6 +1217,9 @@ export default function Home() {
                     <span className="validationTag">{validationLabel(selectedFinding)}</span>
                   </div>
                   <h3>{selectedFinding.title}</h3>
+                  {impactFor(selectedFinding.id) && (
+                    <p className="findingImpact">{impactFor(selectedFinding.id)}</p>
+                  )}
                   <div className="tabs">
                     {(["evidence", "remediation", "references", "raw"] as InspectorTab[]).map((tab) => (
                       <button
@@ -1581,18 +1440,6 @@ function externalSourceToSummary(source: ExternalEvidenceSource): ExternalEviden
     insertedFindingCount: source.insertedFindingCount,
     warningCount: source.warningCount,
     importedAt: source.createdAt
-  };
-}
-
-function externalImportToSummary(item: ExternalEvidenceImport): ExternalEvidenceSummary {
-  return {
-    id: item.id,
-    toolName: item.toolName,
-    fileName: item.fileName,
-    submittedFindingCount: item.findingCount,
-    insertedFindingCount: item.findingCount,
-    warningCount: item.warnings.length,
-    importedAt: item.importedAt
   };
 }
 
@@ -2040,7 +1887,9 @@ function EmptyState({
   if (status === "running" || status === "canceling") {
     return (
       <div className="emptyState">
-        <Loader2 size={21} className="spin" aria-hidden="true" />
+        <div className="emptyStateIcon">
+          <Loader2 size={24} className="spin" aria-hidden="true" />
+        </div>
         <strong>Scanning</strong>
         <em>Findings appear only when a rule captures evidence on a reachable page.</em>
       </div>
@@ -2048,8 +1897,10 @@ function EmptyState({
   }
   if (status === "canceled") {
     return (
-      <div className="emptyState">
-        <Square size={18} aria-hidden="true" />
+      <div className="emptyState muted">
+        <div className="emptyStateIcon">
+          <Square size={20} aria-hidden="true" />
+        </div>
         <strong>Scan canceled</strong>
         <em>Partial crawl data may still be available in the context panel.</em>
       </div>
@@ -2058,8 +1909,10 @@ function EmptyState({
   if (status === "done") {
     if (hasReport) {
       return (
-        <div className="emptyState">
-          <Search size={21} aria-hidden="true" />
+        <div className="emptyState muted">
+          <div className="emptyStateIcon">
+            <Search size={22} aria-hidden="true" />
+          </div>
           <strong>No matching findings</strong>
           <span>Adjust the search, severity filter, or sort order to bring findings back into view.</span>
         </div>
@@ -2080,7 +1933,9 @@ function EmptyState({
       : "For deeper coverage, select Deep DAST, confirm authorization, and add auth material when the target requires login.";
     return (
       <div className="emptyState success">
-        <CheckCircle2 size={21} aria-hidden="true" />
+        <div className="emptyStateIcon">
+          <CheckCircle2 size={24} aria-hidden="true" />
+        </div>
         <strong>No findings recorded</strong>
         <span>{scanMode} completed across {pagesCrawled}/{maxPages} URL slots without matching enabled rules.</span>
         <em>{nextStep}</em>
@@ -2089,7 +1944,9 @@ function EmptyState({
   }
   return (
     <div className="emptyState">
-      <Clock3 size={21} aria-hidden="true" />
+      <div className="emptyStateIcon">
+        <Clock3 size={24} aria-hidden="true" />
+      </div>
       <strong>Ready to scan</strong>
       <em>Enter a target and run Chaos or ZAP. External reports can be imported after a scan exists.</em>
     </div>

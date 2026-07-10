@@ -41,7 +41,10 @@ use crawler::{
     discover_same_origin_links, discover_seed_urls, fetch_page, normalize_url, should_crawl_url,
     FormProbe, PageSnapshot,
 };
-use passive::{detect_tech_signals, discover_subdomains_via_crt, evaluate_passive_rules};
+use passive::{
+    detect_tech_signals, discover_subdomains_via_crt, evaluate_passive_rules,
+    evaluate_passive_rules_for_asset,
+};
 pub use scope::{normalize_allowed_target, normalize_target};
 use scope::{parse_target, same_origin, ScopePolicy};
 
@@ -472,17 +475,23 @@ where
             &snapshot.url,
             &base_url,
         ));
-        discovered_links.extend(
-            discover_asset_routes(
-                &client,
-                &snapshot,
-                &base_url,
-                &mut seen_assets,
-                config.max_body_bytes,
-                &request_budget,
-            )
-            .await,
-        );
+        let (asset_links, fetched_assets) = discover_asset_routes(
+            &client,
+            &snapshot,
+            &base_url,
+            &mut seen_assets,
+            config.max_body_bytes,
+            &request_budget,
+        )
+        .await;
+        discovered_links.extend(asset_links);
+        for (asset_url, asset_body) in &fetched_assets {
+            findings.extend(evaluate_passive_rules_for_asset(
+                asset_url,
+                asset_body,
+                rules,
+            ));
+        }
 
         if depth < config.max_crawl_depth {
             for link in discovered_links {

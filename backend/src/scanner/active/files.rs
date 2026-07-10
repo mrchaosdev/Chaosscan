@@ -451,6 +451,7 @@ pub(super) async fn check_ssrf(
     rule: &Rule,
     max_body_bytes: usize,
     oob_base_url: Option<&str>,
+    baseline: Option<&ResponseBaseline>,
 ) -> Vec<ScanFinding> {
     let mut findings = Vec::new();
 
@@ -767,6 +768,20 @@ pub(super) async fn check_ssrf(
     cases.truncate(8);
 
     'outer: for (url, orig_pairs, probe_key) in &cases {
+        // Control response: this exact URL/params but *without* the SSRF
+        // payload injected -- what the app returns when the parameter isn't
+        // actually driving an outbound request. If an injected-payload
+        // response looks the same as this, the app isn't reflecting the
+        // payload differently, so any signature "match" below is almost
+        // certainly generic page content (e.g. a catch-all SPA shell that
+        // happens to contain a signature word like "index"), not proof of a
+        // real outbound fetch. Falls back to the scan-wide 404 baseline if
+        // this fetch itself fails. See `ResponseBaseline`'s doc comment for
+        // the real-world false positive (Elasticsearch signatures "red"/
+        // "index" matching a homepage) that motivated this.
+        let case_control = ResponseBaseline::fetch_url(client, url).await;
+        let control = case_control.as_ref().or(baseline);
+
         for (inject_url, probe_name, sigs, case_sensitive) in probes {
             let probe_url = build_probe_url(url, orig_pairs, probe_key, inject_url);
             let Ok(resp) = client.get(probe_url.clone()).send().await else {
@@ -790,6 +805,13 @@ pub(super) async fn check_ssrf(
             };
 
             if let Some(match_info) = ssrf_signature_match(&body_cmp, sigs, *case_sensitive) {
+                let content_type = header_value(&headers, "content-type").unwrap_or_default();
+                let looks_like_page_noise = control
+                    .map(|c| looks_like_baseline_response(status, &content_type, &raw, c))
+                    .unwrap_or(false);
+                if looks_like_page_noise {
+                    continue;
+                }
                 let first_sig = match_info
                     .split(',')
                     .next()

@@ -450,9 +450,15 @@ pub(super) async fn discover_asset_routes(
     seen_assets: &mut HashSet<String>,
     max_body_bytes: usize,
     budget: &RequestBudget,
-) -> Vec<Url> {
+) -> (Vec<Url>, Vec<(Url, String)>) {
     let mut urls = Vec::new();
     let mut fetched = 0;
+    // Every JS body fetched here is handed back to the caller too, so
+    // passive checks (secrets, JWT-in-storage) can run against it -- see
+    // `passive::evaluate_passive_rules_for_asset`. Without this, bundled
+    // client-side JS (everything under `/_next/static/`, `/assets/`, etc.)
+    // was fetched here purely for route-mining and then discarded.
+    let mut fetched_assets = Vec::new();
 
     for asset in &page.assets {
         if fetched >= 4 {
@@ -484,14 +490,15 @@ pub(super) async fn discover_asset_routes(
             continue;
         };
         let cap = bytes.len().min(max_body_bytes.min(512_000));
-        let body = String::from_utf8_lossy(&bytes[..cap]);
+        let body = String::from_utf8_lossy(&bytes[..cap]).into_owned();
         urls.extend(discover_embedded_routes(&body, &asset_url, base_url));
+        fetched_assets.push((asset_url, body));
         if urls.len() >= 120 {
             break;
         }
     }
 
-    dedupe_urls(urls)
+    (dedupe_urls(urls), fetched_assets)
 }
 
 fn resolve_discovered_url(raw: &str, page_url: &Url, base_url: &Url) -> Option<Url> {

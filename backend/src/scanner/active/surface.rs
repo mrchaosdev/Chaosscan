@@ -5,6 +5,7 @@ pub(super) async fn check_well_known_exposures(
     base_url: &Url,
     rule: &Rule,
     max_body_bytes: usize,
+    baseline: Option<&ResponseBaseline>,
 ) -> Vec<ScanFinding> {
     let mut findings = Vec::new();
     let paths = rule
@@ -29,7 +30,17 @@ pub(super) async fn check_well_known_exposures(
         };
         let body = String::from_utf8_lossy(&bytes[..bytes.len().min(max_body_bytes)]).to_string();
 
-        if status.is_success() && exposure_signal(path, &body, &headers) {
+        // Many SPAs (Next.js, React/Vue Router, etc.) return 200 with the
+        // same catch-all HTML shell for any path -- skip anything that looks
+        // like that shell rather than a genuinely distinct file/response.
+        // See `ResponseBaseline`'s doc comment for the real-world case that
+        // motivated this.
+        let content_type = header_value(&headers, "content-type").unwrap_or_default();
+        let is_fallback_page = baseline
+            .map(|b| looks_like_baseline_response(status.as_u16(), &content_type, &body, b))
+            .unwrap_or(false);
+
+        if status.is_success() && !is_fallback_page && exposure_signal(path, &body, &headers) {
             let mut exposure = finding(
                 rule,
                 &url,
@@ -555,6 +566,7 @@ pub(super) async fn check_backup_files(
     base_url: &Url,
     rule: &Rule,
     max_body_bytes: usize,
+    baseline: Option<&ResponseBaseline>,
 ) -> Vec<ScanFinding> {
     let mut findings = Vec::new();
 
@@ -598,7 +610,14 @@ pub(super) async fn check_backup_files(
             let body = resp.text().await.unwrap_or_default();
             let cap = body.len().min(max_body_bytes);
             let snippet = &body[..cap];
-            if snippet.len() > 50 && !snippet.to_lowercase().contains("<html") {
+            let content_type = header_value(&headers, "content-type").unwrap_or_default();
+            let is_fallback_page = baseline
+                .map(|b| looks_like_baseline_response(status, &content_type, snippet, b))
+                .unwrap_or(false);
+            if snippet.len() > 50
+                && !snippet.to_lowercase().contains("<html")
+                && !is_fallback_page
+            {
                 findings.push(ScanFinding {
                     oob_token: None,
                     id: rule.id.clone(),
@@ -636,7 +655,17 @@ pub(super) async fn check_backup_files(
             let body = resp.text().await.unwrap_or_default();
             let cap = body.len().min(max_body_bytes);
             let snippet = &body[..cap];
-            if snippet.len() > 30 {
+            let content_type = header_value(&headers, "content-type").unwrap_or_default();
+            let is_fallback_page = baseline
+                .map(|b| looks_like_baseline_response(status, &content_type, snippet, b))
+                .unwrap_or(false);
+            // Same `<html` exclusion as the suffixes loop above -- a real
+            // backup/dump file at any of these paths should never actually
+            // be an HTML page; a catch-all SPA shell always is.
+            if snippet.len() > 30
+                && !snippet.to_lowercase().contains("<html")
+                && !is_fallback_page
+            {
                 findings.push(ScanFinding {
                     oob_token: None,
                     id: rule.id.clone(),

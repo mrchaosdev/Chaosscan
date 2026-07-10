@@ -208,6 +208,10 @@ export const ASSESSMENT_STANDARDS: AssessmentStandard[] = [
   }
 ];
 
+function engineIsInherentlyActive(engine?: string) {
+  return engine === "zap" || engine === "nmap" || engine === "nikto";
+}
+
 export function getAssessmentStandard(id: AssessmentStandardId | string): AssessmentStandard {
   return ASSESSMENT_STANDARDS.find((standard) => standard.id === id) ?? ASSESSMENT_STANDARDS[1];
 }
@@ -228,12 +232,16 @@ export function validateStandardPreflight(
   if (standard.requirements.scopeHosts && input.scopeHosts.length === 0) {
     issues.push("Add at least one scope host.");
   }
-  if (standard.defaults.activeChecks && !input.activeChecks && input.engine !== "zap") {
+  const engineForcesActive = input.engine === "zap" || input.engine === "nmap" || input.engine === "nikto";
+  if (standard.defaults.activeChecks && !input.activeChecks && !engineForcesActive) {
     issues.push("Enable active checks for this standard.");
   }
-  if (standard.defaults.engine === "rulescan" && input.engine !== "rulescan") {
-    issues.push("Use the Chaos engine for this standard.");
-  }
+  // No hard "must use Chaos engine" block: ZAP/Nmap/Nikto are all legitimate
+  // engine choices for any standard. Picking one just means this standard's
+  // evidence checklist (see buildStandardChecklist below) reflects that
+  // engine's narrower coverage instead of blocking the scan from running at
+  // all -- a scan gate that silently rejects "use a different engine" with
+  // no way to actually use that engine is a dead end, not a safety check.
   if (standard.requirements.authMaterial && !input.hasAuthMaterial) {
     issues.push("Add custom headers or a login flow for authenticated workflow testing.");
   }
@@ -278,7 +286,7 @@ export function buildStandardChecklist(
       label: "Active coverage",
       detail: "The selected standard expects active DAST probes, not only passive crawling.",
       status: standard.defaults.activeChecks
-        ? report.options.activeChecks || report.options.engine === "zap" ? "pass" : "fail"
+        ? report.options.activeChecks || engineIsInherentlyActive(report.options.engine) ? "pass" : "fail"
         : "pass"
     },
     {

@@ -46,6 +46,89 @@ struct RuleProbeContext<'a> {
     max_body_bytes: usize,
     has_auth_context: bool,
     oob_base_url: Option<&'a str>,
+    baseline: Option<&'a ResponseBaseline>,
+}
+
+/// Snapshot of a response, used to recognize a target's catch-all/fallback
+/// page so exposure-style checks don't mistake it for a real file or
+/// service. Many modern single-page apps (Next.js, React/Vue Router, etc.)
+/// return HTTP 200 with the *same* HTML shell for any path, real or not --
+/// without this, `well_known_exposure`/`backup_file_probe`/`ssrf_probe`
+/// (which all trust "200 + some matching text" as proof something real was
+/// found) fire on every probed path on such a site. Confirmed live
+/// 2026-07-10 against a real SPA target that returned 200 for
+/// `/config.php.bak`, `/.htpasswd`, `/_profiler`, etc. -- all just the
+/// homepage shell, and one "confirmed" SSRF finding whose evidence was
+/// literally the homepage HTML matching generic words ("red", "index") in
+/// the Elasticsearch signature list.
+pub(super) struct ResponseBaseline {
+    status: u16,
+    content_type: String,
+    body: String,
+}
+
+impl ResponseBaseline {
+    /// Fetches a definitely-nonexistent path once per scan, to characterize
+    /// what the target returns for something that cannot possibly be real.
+    async fn fetch_404_probe(client: &Client, base_url: &Url) -> Option<Self> {
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let url = base_url
+            .join(&format!("/chaos-baseline-probe-{token}.html"))
+            .ok()?;
+        Self::fetch_url(client, &url).await
+    }
+
+    /// Fetches `url` as-is, for use as a control response (e.g. the same
+    /// crawled URL/params *without* an injected SSRF payload) rather than a
+    /// synthetic nonexistent path.
+    async fn fetch_url(client: &Client, url: &Url) -> Option<Self> {
+        let resp = client.get(url.clone()).send().await.ok()?;
+        let status = resp.status().as_u16();
+        let content_type = header_value(resp.headers(), "content-type").unwrap_or_default();
+        let body = resp.text().await.unwrap_or_default();
+        Some(Self {
+            status,
+            content_type,
+            body,
+        })
+    }
+}
+
+/// True when `(status, content_type, body)` looks like the same
+/// fallback/control response as `baseline` -- same status, same
+/// content-type family, similar length, and a matching leading chunk of
+/// bytes. A real, distinct file or service response essentially never
+/// satisfies all four by coincidence, so this only ever suppresses
+/// responses that are actually the same templated page.
+fn looks_like_baseline_response(
+    status: u16,
+    content_type: &str,
+    body: &str,
+    baseline: &ResponseBaseline,
+) -> bool {
+    if status != baseline.status {
+        return false;
+    }
+    let ct = content_type.split(';').next().unwrap_or("").trim().to_lowercase();
+    let base_ct = baseline
+        .content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    if ct != base_ct {
+        return false;
+    }
+    if baseline.body.is_empty() {
+        return body.is_empty();
+    }
+    let ratio = body.len() as f64 / baseline.body.len() as f64;
+    if !(0.85..=1.15).contains(&ratio) {
+        return false;
+    }
+    let prefix_len = 200.min(body.len()).min(baseline.body.len());
+    body.as_bytes()[..prefix_len] == baseline.body.as_bytes()[..prefix_len]
 }
 
 pub(super) struct ActiveCheckContext<'a> {
@@ -98,6 +181,21 @@ where
         return findings;
     }
 
+    // Only pay for the extra request when a check that actually needs it is
+    // enabled -- most scans run more than these three checks, but no reason
+    // to fetch a baseline probe for e.g. a purely XSS/SQLi-focused rule set.
+    let needs_baseline = active_rules.iter().any(|rule| {
+        matches!(
+            rule.check.as_str(),
+            "well_known_exposure" | "backup_file_probe" | "ssrf_probe"
+        )
+    });
+    let baseline = if needs_baseline {
+        ResponseBaseline::fetch_404_probe(context.client, context.base_url).await
+    } else {
+        None
+    };
+
     let probe_context = RuleProbeContext {
         client: context.client,
         secondary_client: context.secondary_client,
@@ -108,6 +206,7 @@ where
         max_body_bytes: context.max_body_bytes,
         has_auth_context: context.has_auth_context,
         oob_base_url: context.oob_base_url,
+        baseline: baseline.as_ref(),
     };
 
     type ActiveRuleTask<'a> = futures::future::BoxFuture<
@@ -184,11 +283,13 @@ async fn run_active_rule(ctx: RuleProbeContext<'_>, rule: &Rule) -> Vec<ScanFind
         max_body_bytes,
         has_auth_context,
         oob_base_url,
+        baseline,
     } = ctx;
 
     match rule.check.as_str() {
         "well_known_exposure" => {
-            surface::check_well_known_exposures(client, base_url, rule, max_body_bytes).await
+            surface::check_well_known_exposures(client, base_url, rule, max_body_bytes, baseline)
+                .await
         }
         "robots_sensitive_paths" => surface::check_robots(client, base_url, rule, max_body_bytes)
             .await
@@ -233,6 +334,7 @@ async fn run_active_rule(ctx: RuleProbeContext<'_>, rule: &Rule) -> Vec<ScanFind
                 rule,
                 max_body_bytes,
                 oob_base_url,
+                baseline,
             )
             .await
         }
@@ -286,7 +388,7 @@ async fn run_active_rule(ctx: RuleProbeContext<'_>, rule: &Rule) -> Vec<ScanFind
             api::check_openapi_schema(client, base_url, rule, max_body_bytes).await
         }
         "backup_file_probe" => {
-            surface::check_backup_files(client, base_url, rule, max_body_bytes).await
+            surface::check_backup_files(client, base_url, rule, max_body_bytes, baseline).await
         }
         "nosql_inject_probe" => {
             injection::check_nosql_inject(client, base_url, crawled_urls, rule, max_body_bytes)
@@ -465,4 +567,99 @@ fn dedupe_probe_cases(cases: &mut Vec<ProbeCase>) {
 
 fn bytes_prefix_match(s: &str, prefix: &[u8]) -> bool {
     s.as_bytes().starts_with(prefix)
+}
+
+#[cfg(test)]
+mod baseline_response_tests {
+    use super::*;
+
+    fn shell(body: &str) -> ResponseBaseline {
+        ResponseBaseline {
+            status: 200,
+            content_type: "text/html; charset=utf-8".to_string(),
+            body: body.to_string(),
+        }
+    }
+
+    #[test]
+    fn identical_response_looks_like_baseline() {
+        let baseline = shell("<!DOCTYPE html><html><head><title>Lumens</title></head><body>app shell</body></html>");
+        assert!(looks_like_baseline_response(
+            200,
+            "text/html; charset=utf-8",
+            "<!DOCTYPE html><html><head><title>Lumens</title></head><body>app shell</body></html>",
+            &baseline,
+        ));
+    }
+
+    #[test]
+    fn near_identical_response_with_dynamic_suffix_still_looks_like_baseline() {
+        // Real SPA shells are several KB, with any dynamic bit (nonce, build
+        // hash) usually well past the first 200 bytes of boilerplate
+        // doctype/head/meta markup -- the leading-prefix + length-ratio
+        // comparison should tolerate that kind of difference.
+        let prefix = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Lumens</title>\
+<meta name=\"description\" content=\"Data analysis and synthesised competitive intelligence platform for teams\">\
+<link rel=\"stylesheet\" href=\"/assets/app.css\"></head><body><div id=\"root\">app shell content here</div>";
+        let baseline = shell(&format!("{prefix}<script>window.__NONCE__='aaa111'</script></body></html>"));
+        let probe = format!("{prefix}<script>window.__NONCE__='bbb222'</script></body></html>");
+        assert!(looks_like_baseline_response(
+            200,
+            "text/html; charset=utf-8",
+            &probe,
+            &baseline,
+        ));
+    }
+
+    #[test]
+    fn genuinely_different_file_does_not_look_like_baseline() {
+        let baseline = shell("<!DOCTYPE html><html><head><title>Lumens</title></head><body>app shell</body></html>");
+        assert!(!looks_like_baseline_response(
+            200,
+            "text/plain",
+            "DB_PASSWORD=hunter2\nDB_HOST=127.0.0.1\n",
+            &baseline,
+        ));
+    }
+
+    #[test]
+    fn different_status_does_not_look_like_baseline() {
+        let baseline = shell("<!DOCTYPE html><html><body>app shell</body></html>");
+        assert!(!looks_like_baseline_response(
+            403,
+            "text/html; charset=utf-8",
+            "<!DOCTYPE html><html><body>app shell</body></html>",
+            &baseline,
+        ));
+    }
+
+    #[test]
+    fn different_content_type_does_not_look_like_baseline() {
+        let baseline = shell("<!DOCTYPE html><html><body>app shell</body></html>");
+        assert!(!looks_like_baseline_response(
+            200,
+            "application/zip",
+            "<!DOCTYPE html><html><body>app shell</body></html>",
+            &baseline,
+        ));
+    }
+
+    #[test]
+    fn well_behaved_site_baseline_never_suppresses_real_exposure() {
+        // A site that correctly 404s on unknown paths yields a baseline
+        // whose status won't match a real 200 exposure response, so the
+        // gate never fires -- confirms the fix is a no-op on well-behaved
+        // targets, not just effective on SPA-shell targets.
+        let baseline = ResponseBaseline {
+            status: 404,
+            content_type: "text/html".to_string(),
+            body: "Not Found".to_string(),
+        };
+        assert!(!looks_like_baseline_response(
+            200,
+            "text/plain",
+            "DB_PASSWORD=hunter2\n",
+            &baseline,
+        ));
+    }
 }

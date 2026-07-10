@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Pagination } from "@/components/Pagination";
 import { NavRail } from "@/components/NavRail";
 import { SeverityBadge } from "@/app/page";
+import { impactFor } from "@/lib/taxonomy";
 import type { Rule, RuleSet } from "@/lib/types";
 
 type ModeFilter = "all" | "passive" | "active";
@@ -213,6 +214,14 @@ export default function RulesPage() {
                             <span className={`confidenceBadge ${rule.confidence}`}>
                               {rule.confidence}
                             </span>
+                          </div>
+                        )}
+
+                        {/* ── Impact ── */}
+                        {impactFor(rule.id) && (
+                          <div className="ruleDetailRow">
+                            <span className="ruleDetailLabel">Impact</span>
+                            <p className="ruleRemediationText">{impactFor(rule.id)}</p>
                           </div>
                         )}
 

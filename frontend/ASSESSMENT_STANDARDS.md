@@ -29,10 +29,6 @@ behavior, rule execution, or stored scan data.
   - Runs preflight validation.
   - Builds report/dashboard checklist output.
 
-- `frontend/lib/external-tools.ts`
-  - Maps external tools to standards, evidence types, control hints, risk levels,
-    automation levels, and guardrails.
-
 - `frontend/app/page.tsx`
   - Adds the `Testing Standard` selector.
   - Applies standard defaults to scan settings.
@@ -156,7 +152,13 @@ It blocks submission when required fields are missing, for example:
 - missing scope hosts
 - URL cap below the standard minimum
 - authenticated workflow without headers or login config
-- wrong engine for standards that require Chaos/rulescan
+
+Note: standards no longer hard-block engine choice (fixed 2026-07-10) — every
+standard defaults to the Chaos engine, but picking ZAP/Nmap/Nikto instead is
+allowed for any standard rather than being rejected outright. Those engines
+just don't count toward the "active coverage" checklist item unless they're
+inherently active (ZAP/Nmap/Nikto all are), and their narrower rule coverage
+still shows up in the resulting checklist/evidence controls.
 
 The user sees the first blocking issue in the command bar and the scan is not
 queued.
