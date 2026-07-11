@@ -1132,9 +1132,13 @@ fn sensitive_data_patterns() -> Vec<(regex::Regex, &'static str, &'static str)> 
     ]
 }
 
-fn check_sensitive_data_exposure(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<ScanFinding>) {
+/// First matching secret pattern in `text`, if any: `(description, confidence,
+/// redacted_excerpt)`. Shared by the HTML/JS-bundle-body check below and the
+/// runtime-signal (console/storage/network) check in `evaluate_runtime_signal_findings`
+/// so both sources use one regex list, not two copies that could drift.
+fn find_secret_in_text(text: &str) -> Option<(&'static str, &'static str, String)> {
     for (pattern, description, confidence) in sensitive_data_patterns() {
-        let Some(mat) = pattern.find(&page.body) else {
+        let Some(mat) = pattern.find(text) else {
             continue;
         };
         let matched = mat.as_str();
@@ -1143,23 +1147,230 @@ fn check_sensitive_data_exposure(page: &PageSnapshot, rule: &Rule, findings: &mu
         } else {
             "[redacted]".to_string()
         };
+        return Some((description, confidence, redacted));
+    }
+    None
+}
 
-        findings.push(ScanFinding {
-            oob_token: None,
-            id: rule.id.clone(),
-            title: rule.title.clone(),
-            severity: rule.severity.clone(),
-            confidence: confidence.to_string(),
-            url: page.url.to_string(),
-            parameter: None,
-            location: "Response body".to_string(),
-            evidence: format!("{description} found in response body: {redacted}"),
-            remediation: rule.remediation.clone(),
-            references: rule.references.clone(),
-            evidence_request: None,
-            evidence_response: None,
-        });
+fn check_sensitive_data_exposure(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<ScanFinding>) {
+    let Some((description, confidence, redacted)) = find_secret_in_text(&page.body) else {
         return;
+    };
+
+    findings.push(ScanFinding {
+        oob_token: None,
+        id: rule.id.clone(),
+        title: rule.title.clone(),
+        severity: rule.severity.clone(),
+        confidence: confidence.to_string(),
+        url: page.url.to_string(),
+        parameter: None,
+        location: "Response body".to_string(),
+        evidence: format!("{description} found in response body: {redacted}"),
+        remediation: rule.remediation.clone(),
+        references: rule.references.clone(),
+        evidence_request: None,
+        evidence_response: None,
+    });
+}
+
+/// A raw signal captured by the runtime-signals browser probe: console
+/// output, an actual `localStorage`/`sessionStorage` value (the bare value,
+/// not "key=value"), or a same-origin XHR/fetch response body -- content a
+/// plain HTTP crawl never sees. See `scripts/browser-runtime-signals-probe.mjs`.
+pub(super) struct RuntimeSignal {
+    pub(super) url: String,
+    pub(super) kind: String,
+    pub(super) location: String,
+    pub(super) text: String,
+}
+
+/// JWTs always start with a base64url-encoded `{"` header segment, which is
+/// `eyJ` -- the same anchor widely used by secret-scanning tools (gitleaks,
+/// trufflehog) for "does this look like a JWT" without a full base64 decode.
+fn looks_like_jwt(value: &str) -> bool {
+    regex::Regex::new(r"^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
+        .map(|re| re.is_match(value.trim()))
+        .unwrap_or(false)
+}
+
+fn runtime_signal_location_label(signal: &RuntimeSignal) -> String {
+    match signal.kind.as_str() {
+        "console" => format!("Browser {}", signal.location),
+        "network" => "Network response (fetch/XHR)".to_string(),
+        "storage" => format!("Runtime {}", signal.location),
+        _ => signal.location.clone(),
+    }
+}
+
+/// Runs the secret-pattern check (`RS-PASSIVE-SENSITIVE-DATA`) and, for
+/// storage signals specifically, a JWT-shape check (`RS-PASSIVE-JWT-IN-STORAGE`)
+/// against everything the runtime-signals browser probe captured. Both rules
+/// already exist and already have taxonomy/impact text wired up in the
+/// frontend; this just gives them a new, more accurate source (an actual
+/// runtime read) alongside their existing HTML/JS-source-text based checks.
+pub(super) fn evaluate_runtime_signal_findings(
+    signals: &[RuntimeSignal],
+    rules: &RuleSet,
+) -> Vec<ScanFinding> {
+    let sensitive_rule = rules
+        .rules
+        .iter()
+        .find(|rule| rule.enabled && rule.check == "sensitive_data_exposure");
+    let jwt_rule = rules
+        .rules
+        .iter()
+        .find(|rule| rule.enabled && rule.check == "jwt_storage_detect");
+
+    let mut findings = Vec::new();
+    let mut seen = HashSet::new();
+
+    for signal in signals {
+        if let Some(rule) = sensitive_rule {
+            if let Some((description, confidence, redacted)) = find_secret_in_text(&signal.text) {
+                let label = runtime_signal_location_label(signal);
+                if seen.insert(format!("secret|{}|{}", signal.url, signal.location)) {
+                    findings.push(ScanFinding {
+                        oob_token: None,
+                        id: rule.id.clone(),
+                        title: rule.title.clone(),
+                        severity: rule.severity.clone(),
+                        confidence: confidence.to_string(),
+                        url: signal.url.clone(),
+                        parameter: None,
+                        location: label.clone(),
+                        evidence: format!("{description} found in {}: {redacted}", label.to_lowercase()),
+                        remediation: rule.remediation.clone(),
+                        references: rule.references.clone(),
+                        evidence_request: None,
+                        evidence_response: None,
+                    });
+                }
+            }
+        }
+
+        if signal.kind == "storage" {
+            if let Some(rule) = jwt_rule {
+                if looks_like_jwt(&signal.text)
+                    && seen.insert(format!("jwt|{}|{}", signal.url, signal.location))
+                {
+                    findings.push(ScanFinding {
+                        oob_token: None,
+                        id: rule.id.clone(),
+                        title: rule.title.clone(),
+                        severity: rule.severity.clone(),
+                        confidence: "high".to_string(),
+                        url: signal.url.clone(),
+                        parameter: None,
+                        location: format!("Runtime {}", signal.location),
+                        evidence: format!(
+                            "Runtime read confirmed a JWT-shaped value stored in {}",
+                            signal.location
+                        ),
+                        remediation: rule.remediation.clone(),
+                        references: rule.references.clone(),
+                        evidence_request: None,
+                        evidence_response: None,
+                    });
+                }
+            }
+        }
+    }
+
+    findings
+}
+
+#[cfg(test)]
+mod runtime_signal_tests {
+    use super::{evaluate_runtime_signal_findings, looks_like_jwt, RuntimeSignal};
+    use crate::rules::{Rule, RuleMode, RuleSet};
+    use serde_json::Value;
+
+    fn test_rules() -> RuleSet {
+        RuleSet {
+            name: "test".to_string(),
+            version: "0".to_string(),
+            rules: vec![
+                Rule {
+                    id: "RS-PASSIVE-SENSITIVE-DATA".to_string(),
+                    title: "Sensitive Data Exposed in Response".to_string(),
+                    enabled: true,
+                    mode: RuleMode::Passive,
+                    check: "sensitive_data_exposure".to_string(),
+                    severity: "high".to_string(),
+                    confidence: None,
+                    params: Value::Null,
+                    remediation: "Remove secrets from client-reachable content.".to_string(),
+                    references: vec![],
+                },
+                Rule {
+                    id: "RS-PASSIVE-JWT-IN-STORAGE".to_string(),
+                    title: "JWT Stored in localStorage / sessionStorage".to_string(),
+                    enabled: true,
+                    mode: RuleMode::Passive,
+                    check: "jwt_storage_detect".to_string(),
+                    severity: "medium".to_string(),
+                    confidence: None,
+                    params: Value::Null,
+                    remediation: "Prefer an HttpOnly cookie over Web Storage for tokens.".to_string(),
+                    references: vec![],
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn recognizes_jwt_shaped_value() {
+        let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+        assert!(looks_like_jwt(jwt));
+    }
+
+    #[test]
+    fn does_not_flag_ordinary_value() {
+        assert!(!looks_like_jwt("some-ordinary-session-id-12345"));
+        assert!(!looks_like_jwt("true"));
+    }
+
+    #[test]
+    fn console_secret_produces_sensitive_data_finding() {
+        let rules = test_rules();
+        let signals = vec![RuntimeSignal {
+            url: "https://example.test/".to_string(),
+            kind: "console".to_string(),
+            location: "console.log".to_string(),
+            text: "booted with key AKIAIOSFODNN7EXAMPLE".to_string(),
+        }];
+        let findings = evaluate_runtime_signal_findings(&signals, &rules);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].id, "RS-PASSIVE-SENSITIVE-DATA");
+        assert_eq!(findings[0].location, "Browser console.log");
+    }
+
+    #[test]
+    fn storage_jwt_produces_jwt_in_storage_finding() {
+        let rules = test_rules();
+        let signals = vec![RuntimeSignal {
+            url: "https://example.test/".to_string(),
+            kind: "storage".to_string(),
+            location: "localStorage.access_token".to_string(),
+            text: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U".to_string(),
+        }];
+        let findings = evaluate_runtime_signal_findings(&signals, &rules);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].id, "RS-PASSIVE-JWT-IN-STORAGE");
+        assert_eq!(findings[0].location, "Runtime localStorage.access_token");
+    }
+
+    #[test]
+    fn network_response_with_no_secret_produces_no_finding() {
+        let rules = test_rules();
+        let signals = vec![RuntimeSignal {
+            url: "https://example.test/api/profile".to_string(),
+            kind: "network".to_string(),
+            location: "https://example.test/api/profile".to_string(),
+            text: r#"{"name":"Jane","plan":"free"}"#.to_string(),
+        }];
+        assert!(evaluate_runtime_signal_findings(&signals, &rules).is_empty());
     }
 }
 

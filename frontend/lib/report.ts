@@ -26,12 +26,15 @@ const severityOrder: Record<string, number> = {
 };
 
 const REPORT_SEV: Record<string, { fg: string; bg: string; label: string }> = {
-  critical: { fg: "#b42318", bg: "#fdecec", label: "Critical" },
-  high:     { fg: "#c2410c", bg: "#fdf0e8", label: "High" },
-  medium:   { fg: "#b45309", bg: "#fdf6e3", label: "Medium" },
-  low:      { fg: "#15803d", bg: "#e9f9ef", label: "Low" },
-  info:     { fg: "#1d4ed8", bg: "#e8effd", label: "Info" }
+  critical: { fg: "#FF5252", bg: "#FF52521A", label: "Critical" },
+  high:     { fg: "#FF9100", bg: "#FF91001A", label: "High" },
+  medium:   { fg: "#FFD600", bg: "#FFD6001A", label: "Medium" },
+  low:      { fg: "#29B6F6", bg: "#29B6F61A", label: "Low" },
+  info:     { fg: "#79C0FF", bg: "#79C0FF1A", label: "Info" }
 };
+
+const REPORT_PASS = { fg: "#00E676", bg: "#00E6761A" };
+const REPORT_LINK = "#79C0FF";
 
 type ReportFindingGroup = {
   id: string;
@@ -104,11 +107,11 @@ export function renderHtmlReport(
   const total = groups.length;
   const riskSnapshot = buildRiskSnapshot(report.findings, report.pages);
   const riskColors: Record<RiskLevel, string> = {
-    clean: "#15803d",
-    low: "#15803d",
-    medium: "#b45309",
-    high: "#c2410c",
-    critical: "#b42318"
+    clean: REPORT_PASS.fg,
+    low: REPORT_SEV.low.fg,
+    medium: REPORT_SEV.medium.fg,
+    high: REPORT_SEV.high.fg,
+    critical: REPORT_SEV.critical.fg
   };
   const riskLabel = riskSnapshot.level === "clean" ? "CLEAN" : riskSnapshot.label.toUpperCase();
   const riskColor = riskColors[riskSnapshot.level];
@@ -130,8 +133,8 @@ export function renderHtmlReport(
   };
 
   const bar = total === 0
-    ? `<div style="height:10px;border-radius:999px;background:#e9f9ef"></div>`
-    : `<div style="display:flex;height:10px;border-radius:999px;overflow:hidden;background:#eef2f6">` +
+    ? `<div style="height:10px;border-radius:999px;background:${REPORT_PASS.bg}"></div>`
+    : `<div style="display:flex;height:10px;border-radius:999px;overflow:hidden;background:#2C3242">` +
       order.filter((s) => counts[s] > 0).map((s) =>
         `<div style="width:${(counts[s] / total) * 100}%;background:${REPORT_SEV[s].fg}"></div>`
       ).join("") + `</div>`;
@@ -144,12 +147,12 @@ export function renderHtmlReport(
 
   const MAX_URLS_SHOWN = 15;
   const findingCards = groups.length === 0
-    ? `<div style="border:1px solid #bfe6cd;background:#e9f9ef;border-radius:10px;padding:22px;text-align:center;color:#15803d;font-weight:600">No security issues were detected during this scan.</div>`
+    ? `<div style="border:1px solid ${REPORT_PASS.fg};background:${REPORT_PASS.bg};border-radius:10px;padding:22px;text-align:center;color:${REPORT_PASS.fg};font-weight:600">No security issues were detected during this scan.</div>`
     : groups.map((group, i) => {
       const f = group.representative;
       const sv = REPORT_SEV[f.severity] ?? REPORT_SEV.info;
       const refs = (f.references ?? []).length
-        ? `<div class="fld"><div class="lbl">References</div><div style="font-size:12px;color:#1d4ed8;word-break:break-all">${f.references.map((r) => escapeHtml(r)).join(" · ")}</div></div>`
+        ? `<div class="fld"><div class="lbl">References</div><div style="font-size:12px;color:${REPORT_LINK};word-break:break-all">${f.references.map((r) => escapeHtml(r)).join(" · ")}</div></div>`
         : "";
       const impact = impactFor(f.id);
       const impactField = impact
@@ -237,7 +240,7 @@ export function renderHtmlReport(
         <div class="h">Evidence Appendix</div>
         ${evidenceEntries.map(({ f, num }) => `
           <div class="card">
-            <div class="cardHead" style="background:#334155">
+            <div class="cardHead" style="background:#2C3242">
               <span>${String(num).padStart(2, "0")} · ${escapeHtml(f.title)}</span>
             </div>
             <div class="cardBody">
@@ -249,8 +252,8 @@ export function renderHtmlReport(
 
   const pageRows = report.pages.map((p) => `
       <tr>
-        <td style="word-break:break-all;color:#1d4ed8">${escapeHtml(p.url)}</td>
-        <td style="font-weight:700;color:${p.status >= 400 ? "#b42318" : "#15803d"}">${p.status}</td>
+        <td style="word-break:break-all;color:${REPORT_LINK}">${escapeHtml(p.url)}</td>
+        <td style="font-weight:700;color:${p.status >= 400 ? REPORT_SEV.critical.fg : REPORT_PASS.fg}">${p.status}</td>
         <td>${escapeHtml(p.title || "—")}</td>
         <td>${p.links}</td>
         <td>${p.forms}</td>
@@ -271,19 +274,19 @@ export function renderHtmlReport(
       @page { margin: 16mm; }
       body { font-family: 'Segoe UI', Arial, Helvetica, sans-serif; margin: 0; color: #0f172a; background: #f1f5f9; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       .sheet { max-width: 880px; margin: 0 auto; background: #fff; }
-      .noprint { position: sticky; top: 0; display: flex; justify-content: flex-end; gap: 10px; padding: 12px 16px; background: #0c1119; }
-      .noprint button { font: inherit; font-weight: 700; font-size: 13px; border: 0; border-radius: 8px; padding: 9px 18px; background: #2dd4bf; color: #04231e; cursor: pointer; }
+      .noprint { position: sticky; top: 0; display: flex; justify-content: flex-end; gap: 10px; padding: 12px 16px; background: #0B0F19; }
+      .noprint button { font: inherit; font-weight: 700; font-size: 13px; border: 0; border-radius: 8px; padding: 9px 18px; background: #00E5FF; color: #0A192F; cursor: pointer; }
       @media print { .noprint { display: none; } body { background: #fff; } }
-      .cover { background: linear-gradient(135deg,#0b1220 0%,#0e2a2a 55%,#0f3d3a 100%); color: #e6edf3; padding: 46px 48px 40px; }
+      .cover { background: #0B0F19; color: #F0F6FC; padding: 46px 48px 40px; }
       .brand { display: flex; align-items: center; gap: 12px; }
-      .mark { width: 40px; height: 40px; border-radius: 10px; background: rgba(45,212,191,0.16); display: flex; align-items: center; justify-content: center; }
+      .mark { width: 40px; height: 40px; border-radius: 10px; background: #00E5FF1A; display: flex; align-items: center; justify-content: center; }
       .brand .name { font-size: 24px; font-weight: 800; letter-spacing: -0.5px; }
       .eyebrow { font-size: 11px; letter-spacing: 3px; text-transform: uppercase; color: #7f93a8; }
       .coverRow { display: flex; justify-content: space-between; align-items: flex-start; }
       .conf { text-align: right; font-size: 12px; color: #7f93a8; }
       .coverTarget { margin-top: 30px; padding-top: 22px; border-top: 1px solid rgba(255,255,255,0.12); }
-      .coverTarget .t { font-size: 20px; font-weight: 700; color: #5eead4; word-break: break-all; }
-      .riskPill { display: inline-block; margin-top: 16px; border-radius: 8px; padding: 8px 18px; font-weight: 800; font-size: 15px; letter-spacing: 1px; background: ${riskColor}; color: #fff; }
+      .coverTarget .t { font-size: 20px; font-weight: 700; color: ${REPORT_LINK}; word-break: break-all; }
+      .riskPill { display: inline-block; margin-top: 16px; border-radius: 8px; padding: 8px 18px; font-weight: 800; font-size: 15px; letter-spacing: 1px; background: ${riskColor}; color: #0A192F; }
       .section { padding: 30px 48px 8px; }
       .h { font-size: 11px; letter-spacing: 2.5px; text-transform: uppercase; color: #64748b; font-weight: 700; margin-bottom: 14px; }
       .chips { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
@@ -303,18 +306,18 @@ export function renderHtmlReport(
       .standardReportHead strong { display: block; margin-top: 4px; font-size: 17px; }
       .standardReportHead p { margin: 6px 0 0; font-size: 12.5px; line-height: 1.45; color: #334155; }
       .standardDecision { text-align: right; }
-      .standardDecision strong { color: ${standardChecklist.decision === "pass" ? "#15803d" : standardChecklist.decision === "review" ? "#b45309" : "#b42318"}; text-transform: uppercase; }
+      .standardDecision strong { color: ${standardChecklist.decision === "pass" ? REPORT_PASS.fg : standardChecklist.decision === "review" ? REPORT_SEV.medium.fg : REPORT_SEV.critical.fg}; text-transform: uppercase; }
       .standardReportChecks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; }
       .standardReportChecks div { border-top: 1px solid #e6ebf1; padding: 11px 14px; }
       .standardReportChecks div:nth-child(odd) { border-right: 1px solid #e6ebf1; }
       .standardReportChecks span { display: inline-block; min-width: 42px; margin-right: 8px; border-radius: 999px; padding: 2px 7px; font-size: 10px; font-weight: 800; text-transform: uppercase; text-align: center; }
-      .standardReportChecks .pass span { background: #e9f9ef; color: #15803d; }
-      .standardReportChecks .warn span { background: #fdf6e3; color: #b45309; }
-      .standardReportChecks .fail span { background: #fdecec; color: #b42318; }
+      .standardReportChecks .pass span { background: ${REPORT_PASS.bg}; color: ${REPORT_PASS.fg}; }
+      .standardReportChecks .warn span { background: ${REPORT_SEV.medium.bg}; color: ${REPORT_SEV.medium.fg}; }
+      .standardReportChecks .fail span { background: ${REPORT_SEV.critical.bg}; color: ${REPORT_SEV.critical.fg}; }
       .standardReportChecks strong { font-size: 12.5px; }
       .controlMap { display: grid; gap: 12px; }
       .controlMapCard { border: 1px solid #e6ebf1; border-radius: 10px; padding: 14px 16px; page-break-inside: avoid; }
-      .controlMapCard .controlId { display: inline-block; min-width: 54px; margin-right: 8px; border-radius: 999px; background: #e8effd; color: #1d4ed8; padding: 3px 8px; font-size: 11px; font-weight: 800; }
+      .controlMapCard .controlId { display: inline-block; min-width: 54px; margin-right: 8px; border-radius: 999px; background: ${REPORT_SEV.info.bg}; color: ${REPORT_LINK}; padding: 3px 8px; font-size: 11px; font-weight: 800; }
       .controlMapCard strong { font-size: 13.5px; }
       .controlMapCard p { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; color: #334155; }
       .controlMapCard .limit { color: #64748b; }
@@ -340,8 +343,8 @@ export function renderHtmlReport(
       table { width: 100%; border-collapse: collapse; font-size: 12px; }
       thead th { text-align: left; padding: 9px 12px; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #64748b; border-bottom: 2px solid #e6ebf1; }
       tbody td { padding: 8px 12px; border-bottom: 1px solid #eef2f6; vertical-align: top; }
-      .foot { margin-top: 24px; background: #0c1119; color: #7f93a8; padding: 22px 48px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
-      .foot .cta { color: #5eead4; font-weight: 700; }
+      .foot { margin-top: 24px; background: #0B0F19; color: #8B949E; padding: 22px 48px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
+      .foot .cta { color: #00E5FF; font-weight: 700; }
     </style>
   </head>
   <body>
@@ -351,13 +354,13 @@ export function renderHtmlReport(
       <div class="cover">
         <div class="coverRow">
           <div class="brand">
-            <span class="mark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2dd4bf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+            <span class="mark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#00E5FF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
             <div>
               <div class="eyebrow">Security Assessment</div>
               <div class="name">Chaos</div>
             </div>
           </div>
-          <div class="conf"><div style="color:#ccd6f6;font-weight:700;margin-bottom:4px">CONFIDENTIAL</div>${fmtDate(report.startedAt)}</div>
+          <div class="conf"><div style="color:#F0F6FC;font-weight:700;margin-bottom:4px">CONFIDENTIAL</div>${fmtDate(report.startedAt)}</div>
         </div>
         <div class="coverTarget">
           <div class="eyebrow" style="margin-bottom:6px">Target</div>
@@ -429,7 +432,7 @@ export function renderHtmlReport(
 
       <div class="foot">
         <div><div class="cta">Chaos — Web Security Scanner</div><div>Automated findings. Validate before final risk acceptance.</div></div>
-        <div style="text-align:right"><div style="color:#ccd6f6">${escapeHtml(host)}</div><div>${fmtDate(report.startedAt)}</div></div>
+        <div style="text-align:right"><div style="color:#F0F6FC">${escapeHtml(host)}</div><div>${fmtDate(report.startedAt)}</div></div>
       </div>
     </div>
     ${autoPrint}

@@ -123,6 +123,135 @@ pub(super) fn should_run_dom_xss(options_active: bool, config: &AppConfig) -> bo
     config.dom_xss_enabled && options_active && config.dom_xss_max_urls > 0
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeSignalsRequest<'a> {
+    target: &'a str,
+    candidate_urls: Vec<String>,
+    max_urls: usize,
+    timeout_ms: u64,
+    custom_headers: &'a HashMap<String, String>,
+    login: Option<&'a LoginConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeSignalsOutput {
+    #[serde(default)]
+    signals: Vec<RuntimeSignalOutput>,
+    #[serde(default)]
+    warnings: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeSignalOutput {
+    url: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    location: String,
+    #[serde(default)]
+    text: String,
+}
+
+pub(super) fn should_run_runtime_signals(options_active: bool, config: &AppConfig) -> bool {
+    config.runtime_signals_enabled && options_active && config.runtime_signals_max_urls > 0
+}
+
+/// Renders `candidate_urls` in headless Chromium and captures console output,
+/// actual `localStorage`/`sessionStorage` values, and same-origin XHR/fetch
+/// response bodies -- content a plain HTTP crawl never sees. Infallible from
+/// the caller's view, same degrade-gracefully contract as `probe_dom_xss`.
+pub(super) async fn probe_runtime_signals(
+    base_url: &Url,
+    candidate_urls: &[Url],
+    custom_headers: &HashMap<String, String>,
+    login: Option<&LoginConfig>,
+    config: &AppConfig,
+) -> (Vec<super::passive::RuntimeSignal>, Vec<String>) {
+    let request = RuntimeSignalsRequest {
+        target: base_url.as_str(),
+        candidate_urls: candidate_urls
+            .iter()
+            .take(config.runtime_signals_max_urls)
+            .map(|url| url.to_string())
+            .collect(),
+        max_urls: config.runtime_signals_max_urls,
+        timeout_ms: config.runtime_signals_timeout_secs.saturating_mul(1000),
+        custom_headers,
+        login,
+    };
+
+    let payload = match serde_json::to_vec(&request) {
+        Ok(payload) => payload,
+        Err(error) => {
+            tracing::warn!(error = %error, "runtime signals probe skipped: serialize failed");
+            return (Vec::new(), Vec::new());
+        }
+    };
+
+    match run_browser_script(
+        &config.browser_discovery_command,
+        &config.runtime_signals_script,
+        payload,
+        config.runtime_signals_timeout_secs,
+    )
+    .await
+    {
+        Ok(stdout) => parse_runtime_signals_output(&stdout, base_url),
+        Err(error) => {
+            tracing::warn!(error = %error, "runtime signals probe skipped");
+            (
+                Vec::new(),
+                vec![format!(
+                    "Runtime signals probe skipped: {}",
+                    sample_error(&error)
+                )],
+            )
+        }
+    }
+}
+
+fn parse_runtime_signals_output(
+    stdout: &[u8],
+    base_url: &Url,
+) -> (Vec<super::passive::RuntimeSignal>, Vec<String>) {
+    let output: RuntimeSignalsOutput = match serde_json::from_slice(stdout) {
+        Ok(output) => output,
+        Err(error) => {
+            tracing::warn!(error = %error, "runtime signals probe returned invalid JSON");
+            return (Vec::new(), Vec::new());
+        }
+    };
+
+    let warnings = output
+        .warnings
+        .into_iter()
+        .map(|warning| sample_text(&warning, 220))
+        .collect();
+
+    let mut signals = Vec::new();
+    for item in output.signals {
+        // Defense in depth: never surface a signal for a URL the script
+        // somehow reported outside the target origin.
+        let Ok(url) = Url::parse(&item.url) else {
+            continue;
+        };
+        if !same_origin(&url, base_url) {
+            continue;
+        }
+        signals.push(super::passive::RuntimeSignal {
+            url: item.url,
+            kind: sample_text(&item.kind, 20),
+            location: sample_text(&item.location, 200),
+            text: sample_text(&item.text, 4000),
+        });
+    }
+
+    (signals, warnings)
+}
+
 /// Renders `candidate_urls` in headless Chromium, injecting execution payloads
 /// into the URL fragment and each query parameter, and returns only confirmed
 /// (actually-executed) DOM XSS. Infallible from the caller's view: any error

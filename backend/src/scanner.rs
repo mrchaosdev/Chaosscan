@@ -33,7 +33,8 @@ use active::{run_active_checks, ActiveCheckContext};
 pub use auth::LoginConfig;
 use auth::{authenticate_client, safe_username};
 use browser::{
-    discover_browser_surface, probe_dom_xss, should_run_browser_discovery, should_run_dom_xss,
+    discover_browser_surface, probe_dom_xss, probe_runtime_signals, should_run_browser_discovery,
+    should_run_dom_xss, should_run_runtime_signals,
 };
 use budget::RequestBudget;
 use crawler::{
@@ -43,7 +44,7 @@ use crawler::{
 };
 use passive::{
     detect_tech_signals, discover_subdomains_via_crt, evaluate_passive_rules,
-    evaluate_passive_rules_for_asset,
+    evaluate_passive_rules_for_asset, evaluate_runtime_signal_findings,
 };
 pub use scope::{normalize_allowed_target, normalize_target};
 use scope::{parse_target, same_origin, ScopePolicy};
@@ -673,6 +674,45 @@ where
                 for warning in dom_warnings {
                     tracing::info!(warning = %warning, "dom xss probe warning");
                 }
+            }
+        }
+
+        // Runtime signals (console output, actual localStorage/sessionStorage
+        // values, same-origin XHR/fetch response bodies) -- also a dedicated
+        // browser phase for the same reason DOM XSS is: this needs a real
+        // page load, not a per-rule HTTP probe. Reuses whichever of
+        // RS-PASSIVE-SENSITIVE-DATA / RS-PASSIVE-JWT-IN-STORAGE are enabled
+        // rather than gating on one specific rule, since it can produce
+        // either depending on what it captures.
+        if should_run_runtime_signals(options.active_checks, config) {
+            on_progress(ScanProgressEvent {
+                phase: "runtime_signals".to_string(),
+                percent: 94,
+                pages_seen: pages.len(),
+                pages_total: options.max_pages,
+                message: "Capturing console/storage/network signals in a real browser".to_string(),
+            })
+            .await;
+
+            let mut candidate_urls: Vec<Url> = vec![base_url.clone()];
+            for url in &crawled_urls {
+                if !candidate_urls.iter().any(|existing| existing == url) {
+                    candidate_urls.push(url.clone());
+                }
+            }
+
+            let (signals, signal_warnings) = probe_runtime_signals(
+                &base_url,
+                &candidate_urls,
+                &options.custom_headers,
+                options.login.as_ref(),
+                config,
+            )
+            .await;
+
+            findings.extend(evaluate_runtime_signal_findings(&signals, rules));
+            for warning in signal_warnings {
+                tracing::info!(warning = %warning, "runtime signals probe warning");
             }
         }
 

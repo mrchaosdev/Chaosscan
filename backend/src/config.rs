@@ -48,6 +48,16 @@ pub struct AppConfig {
     pub dom_xss_script: String,
     pub dom_xss_timeout_secs: u64,
     pub dom_xss_max_urls: usize,
+    /// Headless-browser runtime signal capture: console output, actual
+    /// localStorage/sessionStorage values, and same-origin XHR/fetch
+    /// response bodies -- content a plain HTTP crawl never sees, since a lot
+    /// of it (secrets/JWTs in bundled client JS, API responses with more
+    /// fields than the UI renders) only exists once the page's own JS runs.
+    /// Same command/heavier-opt-in-pass shape as DOM XSS.
+    pub runtime_signals_enabled: bool,
+    pub runtime_signals_script: String,
+    pub runtime_signals_timeout_secs: u64,
+    pub runtime_signals_max_urls: usize,
     pub zap_api_url: Option<String>,
     pub zap_api_key: Option<String>,
     pub zap_max_minutes: u64,
@@ -138,6 +148,13 @@ impl AppConfig {
                 .unwrap_or_else(|| "scripts/dom-xss-probe.mjs".to_string()),
             dom_xss_timeout_secs: env_u64("RULESCAN_DOM_XSS_TIMEOUT_SECS", 60),
             dom_xss_max_urls: env_usize("RULESCAN_DOM_XSS_MAX_URLS", 15),
+            runtime_signals_enabled: env_bool("RULESCAN_RUNTIME_SIGNALS", true),
+            runtime_signals_script: env::var("RULESCAN_RUNTIME_SIGNALS_SCRIPT")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "scripts/browser-runtime-signals-probe.mjs".to_string()),
+            runtime_signals_timeout_secs: env_u64("RULESCAN_RUNTIME_SIGNALS_TIMEOUT_SECS", 45),
+            runtime_signals_max_urls: env_usize("RULESCAN_RUNTIME_SIGNALS_MAX_URLS", 8),
             zap_api_url: env::var("RULESCAN_ZAP_API_URL")
                 .ok()
                 .filter(|value| !value.is_empty()),

@@ -6,53 +6,56 @@
 :root {
   color-scheme: dark;
 
-  /* Surfaces — shadcn zinc, dark */
-  --bg: #0a0a0c;
-  --rail: #0a0a0c;
-  --rail-soft: #1c1c20;
-  --panel: #0f0f12;
-  --panel-soft: #0d0d10;
-  --surface: #131316;
-  --surface-hover: #1c1c20;
-  --chip-bg: #18181b;
-  --track-bg: #27272a;
-  --code-bg: #08080a;
-  --code-ink: #d4d4d8;
+  /* Cybersecurity surfaces */
+  --bg: #0d1117;
+  --rail: #0b0f19;
+  --rail-soft: #21262d;
+  --panel: #161b22;
+  --panel-soft: #1a1f2c;
+  --surface: #1a1f2c;
+  --surface-hover: #21262d;
+  --chip-bg: #21262d;
+  --track-bg: #2c3242;
+  --code-bg: #0b0f19;
+  --code-ink: #f0f6fc;
 
   /* Text */
-  --ink: #fafafa;
-  --muted: #a1a1aa;
-  --line: #27272a;
+  --ink: #f0f6fc;
+  --muted: #8b949e;
+  --line: #2c3242;
 
-  /* Accent — teal, used sparingly */
-  --accent: #2dd4bf;
-  --accent-dark: #5eead4;   /* accent as *text* on dark → lighter */
-  --accent-ink: #03211d;    /* text/icon on accent fills */
-  --accent-tint: rgba(45, 212, 191, 0.12);
+  /* Accent */
+  --accent: #00e5ff;
+  --accent-dark: #79c0ff;
+  --accent-hover: #00b0ff;
+  --accent-ink: #0a192f;
+  --accent-tint: #00e5ff1a;
 
   /* Severity text */
-  --critical: #f87171;
-  --high: #fb923c;
-  --medium: #fbbf24;
-  --low: #4ade80;
-  --info: #60a5fa;
+  --critical: #ff5252;
+  --high: #ff9100;
+  --medium: #ffd600;
+  --low: #29b6f6;
+  --pass: #00e676;
+  --info: #79c0ff;
 
   /* Severity tint backgrounds */
-  --critical-bg: rgba(248, 113, 113, 0.12);
-  --high-bg: rgba(251, 146, 60, 0.12);
-  --medium-bg: rgba(251, 191, 36, 0.12);
-  --low-bg: rgba(74, 222, 128, 0.12);
-  --info-bg: rgba(96, 165, 250, 0.12);
+  --critical-bg: #ff52521a;
+  --high-bg: #ff91001a;
+  --medium-bg: #ffd6001a;
+  --low-bg: #29b6f61a;
+  --pass-bg: #00e6761a;
+  --info-bg: #79c0ff1a;
 
   /* Semantic surfaces */
-  --warn-bg: rgba(251, 191, 36, 0.10);
-  --warn-fg: #fbbf24;
-  --warn-line: rgba(251, 191, 36, 0.28);
-  --danger-bg: rgba(248, 113, 113, 0.10);
-  --danger-fg: #fca5a5;
-  --danger-line: rgba(248, 113, 113, 0.30);
+  --warn-bg: #ffd6001a;
+  --warn-fg: #ffd600;
+  --warn-line: #ffd60045;
+  --danger-bg: #ff52521a;
+  --danger-fg: #ff5252;
+  --danger-line: #ff52524d;
 
-  --focus: rgba(45, 212, 191, 0.35);
+  --focus: #00e5ff59;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.30);
   --shadow-md: 0 1px 3px rgba(0, 0, 0, 0.40);
   --shadow-lg: 0 24px 60px -20px rgba(0, 0, 0, 0.70);
@@ -69,48 +72,51 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  /* shadcn zinc, light. Sidebar stays dark for contrast + to keep rail text legible. */
-  --bg: #f4f4f5;
-  --rail: #18181b;
-  --rail-soft: #27272a;
+  /* Light content area; sidebar stays dark for contrast. */
+  --bg: #f6f8fa;
+  --rail: #0b0f19;
+  --rail-soft: #21262d;
   --panel: #ffffff;
-  --panel-soft: #fafafa;
+  --panel-soft: #f0f6fc;
   --surface: #ffffff;
-  --surface-hover: #f4f4f5;
-  --chip-bg: #f4f4f5;
-  --track-bg: #e4e4e7;
-  --code-bg: #18181b;
-  --code-ink: #e4e4e7;
+  --surface-hover: #f0f6fc;
+  --chip-bg: #f0f6fc;
+  --track-bg: #d0d7de;
+  --code-bg: #0b0f19;
+  --code-ink: #f0f6fc;
 
-  --ink: #09090b;
-  --muted: #71717a;
-  --line: #e4e4e7;
+  --ink: #0d1117;
+  --muted: #57606a;
+  --line: #d0d7de;
 
-  --accent: #0d9488;
-  --accent-dark: #0f766e;
-  --accent-ink: #ffffff;
-  --accent-tint: rgba(13, 148, 136, 0.10);
+  --accent: #00b0ff;
+  --accent-hover: #008ed6;
+  --accent-dark: #0969da;
+  --accent-ink: #0a192f;
+  --accent-tint: #00b0ff1a;
 
-  --critical: #dc2626;
-  --high: #ea580c;
-  --medium: #b45309;
-  --low: #15803d;
-  --info: #2563eb;
+  --critical: #d1242f;
+  --high: #bc4c00;
+  --medium: #9a6700;
+  --low: #0969da;
+  --pass: #1a7f37;
+  --info: #0969da;
 
-  --critical-bg: rgba(220, 38, 38, 0.09);
-  --high-bg: rgba(234, 88, 12, 0.09);
-  --medium-bg: rgba(180, 83, 9, 0.09);
-  --low-bg: rgba(21, 128, 61, 0.09);
-  --info-bg: rgba(37, 99, 235, 0.09);
+  --critical-bg: #ff52521a;
+  --high-bg: #ff91001a;
+  --medium-bg: #ffd6001f;
+  --low-bg: #29b6f61a;
+  --pass-bg: #00e6761f;
+  --info-bg: #79c0ff24;
 
-  --warn-bg: rgba(180, 83, 9, 0.08);
-  --warn-fg: #b45309;
-  --warn-line: rgba(180, 83, 9, 0.25);
-  --danger-bg: rgba(220, 38, 38, 0.07);
-  --danger-fg: #b91c1c;
-  --danger-line: rgba(220, 38, 38, 0.22);
+  --warn-bg: #ffd6001f;
+  --warn-fg: #9a6700;
+  --warn-line: #ffd60052;
+  --danger-bg: #ff52521a;
+  --danger-fg: #d1242f;
+  --danger-line: #ff525245;
 
-  --focus: rgba(13, 148, 136, 0.20);
+  --focus: #00b0ff33;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
   --shadow-md: 0 1px 3px rgba(0, 0, 0, 0.08);
   --shadow-lg: 0 8px 40px rgba(0, 0, 0, 0.12);
@@ -121,6 +127,16 @@
 
 * {
   box-sizing: border-box;
+}
+
+/* The `hidden` HTML attribute must always beat an author `display:` rule.
+   The UA sheet only ships `[hidden] { display: none }`, which any class rule
+   like `.authPanel { display: flex }` silently overrides — leaving a
+   "hidden" element fully visible. This is the standard reset idiom that
+   makes the attribute reliable everywhere (used by the job/compliance panel,
+   whose toggle button would otherwise appear to do nothing). */
+[hidden] {
+  display: none !important;
 }
 
 html,
@@ -242,7 +258,7 @@ button {
 }
 
 .brandBlock span {
-  color: #8b9bab;
+  color: #8b949e;
   font-size: 11px;
   letter-spacing: 0.3px;
   margin-top: 1px;
@@ -263,7 +279,7 @@ button {
   min-height: 38px;
   border-radius: 6px;
   padding: 0 10px;
-  color: #b7c2ce;
+  color: #8b949e;
   font-size: 13.5px;
   font-weight: 600;
   background: transparent;
@@ -275,13 +291,13 @@ button {
 }
 
 .railItem:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #f0f4f8;
+  background: #21262d;
+  color: #f0f6fc;
 }
 
 .railItem.active {
   background: var(--rail-soft);
-  color: white;
+  color: #ffffff;
   font-weight: 650;
 }
 
@@ -325,39 +341,39 @@ a.railItem {
 }
 
 .railBadgeLabel {
-  color: #7a8fa3;
+  color: #8b949e;
   font-weight: 750;
 }
 
 .railBadgeValue {
-  color: #adbac8;
+  color: #f0f6fc;
 }
 
 .stateDot {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #94a3b8;
+  background: var(--muted);
 }
 
 .stateDot.running {
-  background: #f59e0b;
+  background: var(--medium);
 }
 
 .stateDot.canceling {
-  background: #f97316;
+  background: var(--high);
 }
 
 .stateDot.canceled {
-  background: #64748b;
+  background: var(--muted);
 }
 
 .stateDot.done {
-  background: #22c55e;
+  background: var(--pass);
 }
 
 .stateDot.error {
-  background: #ef4444;
+  background: var(--critical);
 }
 
 .workbench {
@@ -738,7 +754,7 @@ a.railItem {
 }
 
 .runButton:hover {
-  background: var(--accent-dark);
+  background: var(--accent-hover);
   box-shadow: 0 8px 26px -8px var(--accent);
 }
 
@@ -1141,7 +1157,7 @@ a.railItem {
 }
 
 .standardPanel.pass .standardGateDecision {
-  border-color: color-mix(in srgb, var(--low) 42%, var(--line));
+  border-color: color-mix(in srgb, var(--pass) 42%, var(--line));
 }
 
 .standardPanel.review .standardGateDecision {
@@ -1195,7 +1211,7 @@ a.railItem {
 }
 
 .standardPanel.pass .standardGateDecision strong {
-  color: var(--low);
+  color: var(--pass);
 }
 
 .standardPanel.review .standardGateDecision strong {
@@ -1230,8 +1246,8 @@ a.railItem {
 }
 
 .standardChecklist div.pass {
-  border-color: color-mix(in srgb, var(--low) 34%, var(--line));
-  background: var(--low-bg);
+  border-color: color-mix(in srgb, var(--pass) 34%, var(--line));
+  background: var(--pass-bg);
 }
 
 .standardChecklist div.warn {
@@ -1254,7 +1270,7 @@ a.railItem {
 }
 
 .standardChecklist div.pass span {
-  color: var(--low);
+  color: var(--pass);
 }
 
 .standardChecklist div.warn span {
@@ -1530,8 +1546,8 @@ a.railItem {
 }
 
 .externalImportMessage {
-  background: var(--low-bg);
-  color: var(--low);
+  background: var(--pass-bg);
+  color: var(--pass);
 }
 
 .externalImportWarning {
@@ -1568,7 +1584,7 @@ a.railItem {
 .riskMetric.risk-clean,
 .riskBadge.risk-clean,
 .riskSummaryCard.risk-clean {
-  --metric-color: var(--low);
+  --metric-color: var(--pass);
 }
 
 .riskMetric.risk-low,
@@ -2278,8 +2294,8 @@ code {
 }
 
 .statusCode.ok {
-  background: var(--low-bg);
-  color: var(--low);
+  background: var(--pass-bg);
+  color: var(--pass);
 }
 
 .statusCode.bad {
@@ -2313,7 +2329,7 @@ code {
 }
 
 .emptyState.success {
-  color: var(--low);
+  color: var(--pass);
 }
 
 .emptyStateIcon {
@@ -2328,8 +2344,8 @@ code {
 }
 
 .emptyState.success .emptyStateIcon {
-  background: var(--low-bg);
-  color: var(--low);
+  background: var(--pass-bg);
+  color: var(--pass);
 }
 
 .emptyState.muted .emptyStateIcon {
@@ -2344,7 +2360,7 @@ code {
 }
 
 .emptyState.success strong {
-  color: var(--low);
+  color: var(--pass);
 }
 
 .emptyState span,
@@ -2439,13 +2455,13 @@ code {
 }
 
 .scanStatusBadge.completed {
-  background: var(--low-bg);
-  color: var(--low);
+  background: var(--pass-bg);
+  color: var(--pass);
 }
 
 .scanStatusBadge.failed {
-  background: var(--high-bg);
-  color: var(--high);
+  background: var(--critical-bg);
+  color: var(--critical);
 }
 
 .mutedText {
@@ -2686,8 +2702,8 @@ code {
 }
 
 .confidenceBadge.high {
-  background: var(--low-bg);
-  color: var(--low);
+  background: var(--pass-bg);
+  color: var(--pass);
 }
 
 .confidenceBadge.medium {
@@ -2696,7 +2712,7 @@ code {
 }
 
 .confidenceBadge.low {
-  background: var(--danger-bg);
+  background: var(--high-bg);
   color: var(--high);
 }
 
@@ -2886,7 +2902,7 @@ code {
 .authToggle.active {
   border-color: var(--accent);
   color: var(--accent);
-  background: var(--focus);
+  background: var(--accent-tint);
 }
 
 .authToggle:hover:not(.active) {
@@ -3121,9 +3137,9 @@ code {
 
 .loginError {
   font-size: 12.5px;
-  color: var(--high);
-  background: rgba(180, 35, 24, 0.07);
-  border: 1px solid rgba(180, 35, 24, 0.2);
+  color: var(--danger-fg);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-line);
   border-radius: 6px;
   padding: 8px 12px;
 }
@@ -3142,7 +3158,7 @@ code {
 }
 
 .loginBtn:hover:not(:disabled) {
-  background: var(--accent-dark);
+  background: var(--accent-hover);
 }
 
 .loginBtn:disabled {
@@ -3248,7 +3264,7 @@ code {
 }
 
 .guideTocItem.active {
-  background: rgba(15, 118, 110, 0.1);
+  background: var(--accent-tint);
   color: var(--accent);
   font-weight: 600;
 }
@@ -3313,20 +3329,20 @@ code {
 }
 
 .guideNote--info {
-  background: rgba(49, 90, 148, 0.07);
-  border: 1px solid rgba(49, 90, 148, 0.18);
+  background: var(--info-bg);
+  border: 1px solid color-mix(in srgb, var(--info) 28%, transparent);
   color: var(--info);
 }
 
 .guideNote--tip {
-  background: rgba(22, 101, 52, 0.07);
-  border: 1px solid rgba(22, 101, 52, 0.18);
-  color: var(--low);
+  background: var(--pass-bg);
+  border: 1px solid color-mix(in srgb, var(--pass) 28%, transparent);
+  color: var(--pass);
 }
 
 .guideNote--warn {
-  background: rgba(154, 91, 0, 0.07);
-  border: 1px solid rgba(154, 91, 0, 0.18);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-line);
   color: var(--medium);
 }
 
@@ -3421,11 +3437,11 @@ code {
   white-space: nowrap;
 }
 
-.guideSevTag--critical { background: rgba(142,31,28,0.12); color: var(--critical); }
-.guideSevTag--high     { background: rgba(180,35,24,0.12); color: var(--high); }
-.guideSevTag--medium   { background: rgba(154,91,0,0.12);  color: var(--medium); }
-.guideSevTag--low      { background: rgba(22,101,52,0.12); color: var(--low); }
-.guideSevTag--info     { background: rgba(49,90,148,0.12); color: var(--info); }
+.guideSevTag--critical { background: var(--critical-bg); color: var(--critical); }
+.guideSevTag--high     { background: var(--high-bg); color: var(--high); }
+.guideSevTag--medium   { background: var(--medium-bg); color: var(--medium); }
+.guideSevTag--low      { background: var(--low-bg); color: var(--low); }
+.guideSevTag--info     { background: var(--info-bg); color: var(--info); }
 
 .guideConfTag {
   display: inline-block;
@@ -3438,9 +3454,9 @@ code {
   white-space: nowrap;
 }
 
-.guideConfTag--high   { background: rgba(22,101,52,0.12); color: var(--low); }
-.guideConfTag--medium { background: rgba(154,91,0,0.12);  color: var(--medium); }
-.guideConfTag--low    { background: rgba(49,90,148,0.12); color: var(--info); }
+.guideConfTag--high   { background: var(--pass-bg); color: var(--pass); }
+.guideConfTag--medium { background: var(--medium-bg); color: var(--medium); }
+.guideConfTag--low    { background: var(--high-bg); color: var(--high); }
 
 .guideSevGrid {
   display: flex;
@@ -3542,9 +3558,9 @@ code {
   padding: 2px 7px;
 }
 
-.fpRisk--low    { background: rgba(22,101,52,0.12); color: var(--low); }
-.fpRisk--medium { background: rgba(154,91,0,0.12); color: var(--medium); }
-.fpRisk--high   { background: rgba(180,35,24,0.12); color: var(--high); }
+.fpRisk--low    { background: var(--low-bg); color: var(--low); }
+.fpRisk--medium { background: var(--medium-bg); color: var(--medium); }
+.fpRisk--high   { background: var(--high-bg); color: var(--high); }
 
 /* ===========================================================================
    shadcn layer — flat zinc surfaces, hand-tuned controls, fixed sidebar.
@@ -3652,7 +3668,7 @@ code {
 .findingsToolbar select:hover,
 .viewSelect:hover,
 .workflowEditor select:hover {
-  border-color: #3f3f46;
+  border-color: var(--line);
 }
 
 .engineField select {
@@ -3684,7 +3700,7 @@ code {
 }
 
 .tabs button:hover:not(.active) {
-  border-color: #3f3f46;
+  border-color: var(--line);
   color: var(--ink);
   background: var(--surface-hover);
 }
@@ -3792,9 +3808,9 @@ code {
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--low);
-  background: var(--low-bg);
-  border: 1px solid color-mix(in srgb, var(--low) 30%, transparent);
+  color: var(--pass);
+  background: var(--pass-bg);
+  border: 1px solid color-mix(in srgb, var(--pass) 30%, transparent);
 }
 
 .jobStats {
@@ -3908,11 +3924,11 @@ code {
   border: 1px solid color-mix(in srgb, var(--high) 30%, transparent);
 }
 .comparisonBadge.fixed {
-  color: var(--low);
-  background: var(--low-bg);
-  border: 1px solid color-mix(in srgb, var(--low) 30%, transparent);
+  color: var(--pass);
+  background: var(--pass-bg);
+  border: 1px solid color-mix(in srgb, var(--pass) 30%, transparent);
   text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--low) 50%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--pass) 50%, transparent);
 }
 
 .sev-critical { color: var(--critical); }
