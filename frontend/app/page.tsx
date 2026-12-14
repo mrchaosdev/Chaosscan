@@ -20,7 +20,7 @@ import {
   SlidersHorizontal,
   Square
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { NavRail } from "@/components/NavRail";
 import { Pagination } from "@/components/Pagination";
 import { Select } from "@/components/Select";
@@ -40,6 +40,7 @@ import {
   validateStandardPreflight
 } from "@/lib/standards";
 import { cvssLabel, cweFor, impactFor, owaspFor } from "@/lib/taxonomy";
+import { buildLoginConfig, parseCustomHeaders } from "@/lib/credentials";
 import {
   downloadBlob,
   renderHtmlReport,
@@ -47,6 +48,8 @@ import {
   type ExternalEvidenceSummary
 } from "@/lib/report";
 import type {
+  CredentialProfileList,
+  CredentialProfileSummary,
   EngagementSummary,
   ExternalEvidenceSource,
   RuleSet,
@@ -103,6 +106,8 @@ export default function Home() {
   const [secondAccountEnabled, setSecondAccountEnabled] = useState(false);
   const [secondUsername, setSecondUsername] = useState("");
   const [secondPassword, setSecondPassword] = useState("");
+  const [credentialProfiles, setCredentialProfiles] = useState<CredentialProfileSummary[]>([]);
+  const [credentialProfileId, setCredentialProfileId] = useState("");
   const [customerName, setCustomerName] = useState(() =>
     typeof window === "undefined"
       ? ""
@@ -169,6 +174,8 @@ export default function Home() {
     }
   }, []);
 
+  const openScanFromUrl = useEffectEvent((scanId: string) => void loadStoredScan(scanId));
+
   useEffect(() => {
     let mounted = true;
 
@@ -206,6 +213,13 @@ export default function Home() {
         setHistory([]);
       });
 
+    fetch("/api/credential-profiles", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : { profiles: [] }))
+      .then((p: Partial<CredentialProfileList>) => {
+        if (mounted) setCredentialProfiles(Array.isArray(p.profiles) ? p.profiles : []);
+      })
+      .catch(() => { if (mounted) setCredentialProfiles([]); });
+
     fetch("/api/engagements")
       .then((r) => (r.ok ? r.json() : { engagements: [] }))
       .then((p: { engagements?: EngagementSummary[] }) => {
@@ -215,7 +229,7 @@ export default function Home() {
 
     // Load scan report when navigating from history page (?scan=<id>)
     const scanId = new URLSearchParams(window.location.search).get("scan");
-    if (scanId) void loadStoredScan(scanId);
+    if (scanId) openScanFromUrl(scanId);
 
     return () => { mounted = false; };
   }, []);
@@ -265,15 +279,25 @@ export default function Home() {
       (selectedStandard.requirements.scopeHosts && parsedScopeHosts.length === 0),
     [authorizedBy, parsedScopeHosts, selectedStandard]
   );
+  const usableProfiles = useMemo(
+    () => credentialProfiles.filter(
+      (profile) => !profile.engagementId || !engagementId || profile.engagementId === engagementId
+    ),
+    [credentialProfiles, engagementId]
+  );
+  const selectedProfile = useMemo(
+    () => usableProfiles.find((profile) => profile.id === credentialProfileId) ?? null,
+    [credentialProfileId, usableProfiles]
+  );
   const hasAuthMaterial = useMemo(
-    () => hasConfiguredAuthMaterial({
+    () => Boolean(selectedProfile) || hasConfiguredAuthMaterial({
       customHeadersText,
       loginFlowEnabled,
       loginUrl,
       loginUsername,
       loginPassword
     }),
-    [customHeadersText, loginFlowEnabled, loginPassword, loginUrl, loginUsername]
+    [customHeadersText, loginFlowEnabled, loginPassword, loginUrl, loginUsername, selectedProfile]
   );
   const standardChecklist = useMemo(
     () => buildStandardChecklist(assessmentStandard, report, currentScan, { hasAuthMaterial }),
@@ -333,8 +357,9 @@ export default function Home() {
       return;
     }
 
-    const customHeaders = parseCustomHeaders(customHeadersText);
-    const login = buildLoginConfig({
+    const useProfile = Boolean(selectedProfile);
+    const customHeaders = useProfile ? {} : parseCustomHeaders(customHeadersText);
+    const login = useProfile ? null : buildLoginConfig({
       enabled: loginFlowEnabled,
       loginUrl,
       method: loginMethod,
@@ -347,7 +372,7 @@ export default function Home() {
       failureText: loginFailureText,
       extraFieldsText: loginExtraFieldsText
     });
-    const secondaryLogin = buildLoginConfig({
+    const secondaryLogin = useProfile ? null : buildLoginConfig({
       enabled: loginFlowEnabled && secondAccountEnabled,
       loginUrl,
       method: loginMethod,
@@ -367,7 +392,7 @@ export default function Home() {
       authorized,
       authorizedBy,
       scopeHosts: parseScopeHosts(scopeHostsText),
-      hasAuthMaterial: Object.keys(customHeaders).length > 0 || Boolean(login),
+      hasAuthMaterial: useProfile || Object.keys(customHeaders).length > 0 || Boolean(login),
       maxPages
     });
     if (standardIssues.length > 0) {
@@ -376,7 +401,7 @@ export default function Home() {
       return;
     }
 
-    if (scanEngine !== "rulescan" && (login || Object.keys(customHeaders).length > 0)) {
+    if (scanEngine !== "rulescan" && (useProfile || login || Object.keys(customHeaders).length > 0)) {
       setStatus("error");
       setMessage("Authenticated scans use the Chaos engine; ZAP/Nmap/Nikto run unauthenticated for now");
       return;
@@ -412,7 +437,8 @@ export default function Home() {
           scopeNotes,
           customHeaders,
           login,
-          secondaryLogin
+          secondaryLogin,
+          credentialProfileId: selectedProfile?.id
         })
       });
       const payload = (await res.json()) as ScanJobResponse & { error?: string };
@@ -420,42 +446,46 @@ export default function Home() {
       if (!res.ok) throw new Error(payload.error ?? "Scan failed");
 
       setMessage(`Queued ${payload.scanId.slice(0, 8)}`);
-
-      for (let attempt = 0; attempt < 3600; attempt++) {
-        const scanRes = await fetch(`/api/scans/${payload.scanId}`, { cache: "no-store" });
-        const stored  = (await scanRes.json()) as StoredScanReport & { error?: string };
-        if (scanRes.status === 401) return redirectToLogin();
-        if (!scanRes.ok) throw new Error(stored.error ?? "Could not load scan report");
-
-        setCurrentScan(stored);
-        setReport(storedToReport(stored));
-
-        if (stored.status === "completed") {
-          setStatus("done");
-          setCanceling(false);
-          setMessage("Complete");
-          void loadHistory();
-          return;
-        }
-        if (stored.status === "canceled") {
-          setStatus("canceled");
-          setCanceling(false);
-          setMessage("Canceled");
-          void loadHistory();
-          return;
-        }
-        if (stored.status === "failed") throw new Error(stored.errorMessage ?? "Scan failed");
-
-        setMessage(formatScanMessage(stored));
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
-
-      throw new Error("Scan is still running. Open it from History.");
+      await followScan(payload.scanId);
     } catch (error) {
       setStatus("error");
       setCanceling(false);
       setMessage(error instanceof Error ? error.message : "Scan failed");
     }
+  }
+
+  async function followScan(scanId: string) {
+    for (let attempt = 0; attempt < 3600; attempt++) {
+      const scanRes = await fetch(`/api/scans/${scanId}`, { cache: "no-store" });
+      const stored  = (await scanRes.json()) as StoredScanReport & { error?: string };
+      if (scanRes.status === 401) return redirectToLogin();
+      if (!scanRes.ok) throw new Error(stored.error ?? "Could not load scan report");
+
+      setCurrentScan(stored);
+      setReport(storedToReport(stored));
+
+      if (stored.status === "completed") {
+        setStatus("done");
+        setCanceling(false);
+        setMessage("Complete");
+        void loadHistory();
+        return;
+      }
+      if (stored.status === "canceled") {
+        setStatus("canceled");
+        setCanceling(false);
+        setMessage("Canceled");
+        void loadHistory();
+        return;
+      }
+      if (stored.status === "failed") throw new Error(stored.errorMessage ?? "Scan failed");
+
+      setStatus("running");
+      setMessage(formatScanMessage(stored));
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+
+    throw new Error("Scan is still running. Open it from History.");
   }
 
   async function loadStoredScan(scanId: string) {
@@ -474,6 +504,10 @@ export default function Home() {
       setReport(storedToReport(payload));
       setTarget(payload.targetUrl);
       setScanEngine(payload.scanEngine ?? payload.options.engine ?? "rulescan");
+      if (payload.status === "queued" || payload.status === "running") {
+        await followScan(scanId);
+        return;
+      }
       setStatus(scanStatusToState(payload.status));
       setMessage(payload.status === "failed" ? (payload.errorMessage ?? "Scan failed") : payload.status === "canceled" ? "Canceled" : "Loaded");
     } catch (error) {
@@ -739,6 +773,35 @@ export default function Home() {
 
             {authExpanded && (
               <div className="authPanel">
+                {usableProfiles.length > 0 && (
+                  <div className="profilePicker">
+                    <div className="authPanelLabel">
+                      <KeyRound size={13} aria-hidden="true" />
+                      <span>Saved Auth Profile</span>
+                    </div>
+                    <Select
+                      ariaLabel="Saved auth profile"
+                      value={selectedProfile ? credentialProfileId : ""}
+                      onChange={setCredentialProfileId}
+                      options={[
+                        { value: "", label: "None - enter credentials below" },
+                        ...usableProfiles.map((profile) => ({
+                          value: profile.id,
+                          label: profileOptionLabel(profile)
+                        }))
+                      ]}
+                    />
+                    {selectedProfile && (
+                      <p className="authHint">
+                        Uses the encrypted credentials saved in this profile
+                        {selectedProfile.lastValidationOk === false && " (last validation failed - re-check it on the Auth Profiles page)"}.
+                        Manage profiles on the <a href="/profiles">Auth Profiles</a> page.
+                      </p>
+                    )}
+                  </div>
+                )}
+                {!selectedProfile && (
+                <>
                 <div className="authPanelLabel">
                   <KeyRound size={13} aria-hidden="true" />
                   <span>Authentication Headers</span>
@@ -855,6 +918,8 @@ export default function Home() {
                       </>
                     )}
                   </div>
+                )}
+                </>
                 )}
               </div>
             )}
@@ -1330,17 +1395,13 @@ export default function Home() {
 
 /* Helper functions */
 
-function parseCustomHeaders(text: string): Record<string, string> {
-  const headers: Record<string, string> = {};
-  for (const line of text.split("\n")) {
-    const idx = line.indexOf(":");
-    if (idx > 0) {
-      const name  = line.slice(0, idx).trim();
-      const value = line.slice(idx + 1).trim();
-      if (name && value) headers[name] = value;
-    }
-  }
-  return headers;
+function profileOptionLabel(profile: CredentialProfileSummary) {
+  const parts: string[] = [];
+  if (profile.loginUsername) parts.push(`login as ${profile.loginUsername}`);
+  if (profile.secondaryLoginUsername) parts.push(`+ ${profile.secondaryLoginUsername}`);
+  if (profile.headerNames.length > 0) parts.push(profile.headerNames.join(", "));
+  const status = profile.lastValidationOk === true ? " ✓" : profile.lastValidationOk === false ? " ✗" : "";
+  return `${profile.name}${status}${parts.length ? ` (${parts.join(" ")})` : ""}`;
 }
 
 function hasConfiguredAuthMaterial(input: {
@@ -1353,57 +1414,6 @@ function hasConfiguredAuthMaterial(input: {
   if (Object.keys(parseCustomHeaders(input.customHeadersText)).length > 0) return true;
   if (!input.loginFlowEnabled) return false;
   return Boolean(input.loginUrl.trim() && input.loginUsername.trim() && input.loginPassword);
-}
-
-type LoginConfigInput = {
-  enabled: boolean;
-  loginUrl: string;
-  method: "POST" | "GET";
-  usernameField: string;
-  passwordField: string;
-  username: string;
-  password: string;
-  successUrl: string;
-  successText: string;
-  failureText: string;
-  extraFieldsText: string;
-};
-
-function buildLoginConfig(input: LoginConfigInput) {
-  if (!input.enabled) return null;
-
-  const loginUrl = input.loginUrl.trim();
-  const usernameField = input.usernameField.trim() || "username";
-  const passwordField = input.passwordField.trim() || "password";
-  const username = input.username.trim();
-
-  if (!loginUrl || !username || !input.password) return null;
-
-  return {
-    loginUrl,
-    method: input.method,
-    usernameField,
-    passwordField,
-    username,
-    password: input.password,
-    extraFields: parseKeyValueLines(input.extraFieldsText),
-    successUrl: input.successUrl.trim() || null,
-    successText: input.successText.trim() || null,
-    failureText: input.failureText.trim() || null
-  };
-}
-
-function parseKeyValueLines(text: string): Record<string, string> {
-  const values: Record<string, string> = {};
-  for (const line of text.split("\n")) {
-    const idx = line.indexOf("=");
-    if (idx > 0) {
-      const name = line.slice(0, idx).trim();
-      const value = line.slice(idx + 1).trim();
-      if (name) values[name] = value;
-    }
-  }
-  return values;
 }
 
 function redirectToLogin() {

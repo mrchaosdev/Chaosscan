@@ -49,7 +49,7 @@ use passive::{
 pub use scope::{normalize_allowed_target, normalize_target};
 use scope::{parse_target, same_origin, ScopePolicy};
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanOptions {
     pub max_pages: usize,
@@ -69,7 +69,22 @@ pub struct ScanOptions {
     pub secondary_login: Option<LoginConfig>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+impl std::fmt::Debug for ScanOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut header_names: Vec<&String> = self.custom_headers.keys().collect();
+        header_names.sort();
+        f.debug_struct("ScanOptions")
+            .field("max_pages", &self.max_pages)
+            .field("active_checks", &self.active_checks)
+            .field("engine", &self.engine)
+            .field("custom_headers", &header_names)
+            .field("login", &self.login)
+            .field("secondary_login", &self.secondary_login)
+            .finish()
+    }
+}
+
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanRequest {
     pub target: String,
@@ -91,6 +106,8 @@ pub struct ScanRequest {
     pub login: Option<LoginConfig>,
     #[serde(default)]
     pub secondary_login: Option<LoginConfig>,
+    #[serde(default)]
+    pub credential_profile_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -162,6 +179,119 @@ pub struct ScanFinding {
     pub oob_token: Option<String>,
 }
 
+fn build_scoped_client(
+    scope_policy: &ScopePolicy,
+    config: &AppConfig,
+    custom_headers: Option<&HashMap<String, String>>,
+) -> Result<Client> {
+    let redirect_scope = scope_policy.clone();
+    let mut builder = Client::builder()
+        .timeout(Duration::from_secs(config.timeout_secs))
+        .redirect(Policy::custom(move |attempt| {
+            if redirect_scope.should_follow_redirect(attempt.url(), attempt.previous().len()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+        .dns_resolver(Arc::new(scope_policy.resolver()))
+        .user_agent("RuleScan/0.1 authorized-security-assessment")
+        .cookie_store(true);
+    if let Some(headers) = custom_headers {
+        builder = builder.default_headers(build_default_headers(headers));
+    }
+    builder.build().context("failed to build HTTP client")
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthCheckReport {
+    pub ok: bool,
+    pub message: String,
+    pub target: String,
+    pub landing_url: Option<String>,
+    pub checked_at: String,
+}
+
+pub async fn check_authentication(
+    target: &str,
+    custom_headers: &HashMap<String, String>,
+    login: Option<&LoginConfig>,
+    secondary_login: Option<&LoginConfig>,
+    config: &AppConfig,
+) -> Result<AuthCheckReport> {
+    let scope_policy = ScopePolicy::from_config(config);
+    let base_url = parse_target(target)?;
+    scope_policy.validate_target(&base_url).await?;
+    let client = build_scoped_client(&scope_policy, config, Some(custom_headers))?;
+    let report = |ok: bool, message: String, landing_url: Option<String>| AuthCheckReport {
+        ok,
+        message,
+        target: base_url.to_string(),
+        landing_url,
+        checked_at: Utc::now().to_rfc3339(),
+    };
+
+    let Some(login) = login else {
+        let response = client
+            .get(base_url.clone())
+            .send()
+            .await
+            .with_context(|| format!("could not reach {base_url}"))?;
+        let status = response.status().as_u16();
+        return Ok(if status == 401 || status == 403 {
+            report(
+                false,
+                format!("Target rejected the profile's headers with HTTP {status}"),
+                None,
+            )
+        } else {
+            report(
+                true,
+                format!(
+                    "Target answered HTTP {status} with the profile's headers (header-only \
+                     profiles can't prove privilege, only that the headers aren't rejected)"
+                ),
+                Some(response.url().to_string()),
+            )
+        });
+    };
+
+    let landing = match authenticate_client(&client, &base_url, login, config.max_body_bytes).await
+    {
+        Ok(landing) => landing,
+        Err(error) => return Ok(report(false, format!("{error:#}"), None)),
+    };
+
+    if let Some(secondary_login) = secondary_login {
+        let secondary = build_scoped_client(&scope_policy, config, None)?;
+        if let Err(error) =
+            authenticate_client(&secondary, &base_url, secondary_login, config.max_body_bytes).await
+        {
+            return Ok(report(
+                false,
+                format!("Primary account signed in, but the second account failed: {error:#}"),
+                Some(landing.to_string()),
+            ));
+        }
+        return Ok(report(
+            true,
+            format!(
+                "Both accounts signed in ({} and {})",
+                safe_username(&login.username),
+                safe_username(&secondary_login.username)
+            ),
+            Some(landing.to_string()),
+        ));
+    }
+
+    Ok(report(
+        true,
+        format!("Signed in as {}", safe_username(&login.username)),
+        Some(landing.to_string()),
+    ))
+}
+
 pub async fn scan_target(
     target: &str,
     options: ScanOptions,
@@ -187,22 +317,12 @@ where
     let base_url = parse_target(target)?;
     scope_policy.validate_target(&base_url).await?;
 
-    let redirect_scope = scope_policy.clone();
-    let client = Client::builder()
-        .timeout(Duration::from_secs(config.timeout_secs))
-        .redirect(Policy::custom(move |attempt| {
-            if redirect_scope.should_follow_redirect(attempt.url(), attempt.previous().len()) {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }))
-        .dns_resolver(Arc::new(scope_policy.resolver()))
-        .user_agent("RuleScan/0.1 authorized-security-assessment")
-        .default_headers(build_default_headers(&options.custom_headers))
-        .cookie_store(true)
-        .build()
-        .context("failed to build HTTP client")?;
+    let client = build_scoped_client(&scope_policy, config, Some(&options.custom_headers))?;
+    let anonymous_client = if options.custom_headers.is_empty() && options.login.is_none() {
+        None
+    } else {
+        Some(build_scoped_client(&scope_policy, config, None)?)
+    };
 
     // Where the authenticated session landed (e.g. a post-login dashboard),
     // used below to seed the crawl queue — otherwise any page only reachable
@@ -242,20 +362,7 @@ where
     // Authorization header), which would defeat the point of a second,
     // independent session.
     let secondary_client = if let Some(secondary_login) = options.secondary_login.as_ref() {
-        let redirect_scope = scope_policy.clone();
-        let secondary = Client::builder()
-            .timeout(Duration::from_secs(config.timeout_secs))
-            .redirect(Policy::custom(move |attempt| {
-                if redirect_scope.should_follow_redirect(attempt.url(), attempt.previous().len()) {
-                    attempt.follow()
-                } else {
-                    attempt.stop()
-                }
-            }))
-            .dns_resolver(Arc::new(scope_policy.resolver()))
-            .user_agent("RuleScan/0.1 authorized-security-assessment")
-            .cookie_store(true)
-            .build()
+        let secondary = build_scoped_client(&scope_policy, config, None)
             .context("failed to build secondary HTTP client")?;
 
         on_progress(ScanProgressEvent {
@@ -617,7 +724,7 @@ where
             max_body_bytes: config.max_body_bytes,
             active_rule_timeout_secs: config.active_rule_timeout_secs,
             pages_total: options.max_pages,
-            has_auth_context: !options.custom_headers.is_empty() || options.login.is_some(),
+            anonymous_client: anonymous_client.as_ref(),
             oob_base_url: config.oob_base_url.as_deref(),
         };
         findings.extend(run_active_checks(active_context, &mut on_progress).await);

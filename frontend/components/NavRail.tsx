@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, Globe2, History, ListChecks, LogOut, Table2 } from "lucide-react";
+import { BookOpen, Crosshair, Globe2, History, KeyRound, ListChecks, LogOut, Table2 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -10,6 +10,8 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 const navItems = [
   { href: "/",         label: "Findings",  icon: <Table2 size={17} aria-hidden="true" /> },
   { href: "/customers",label: "Jobs",      icon: <Globe2 size={17} aria-hidden="true" /> },
+  { href: "/targets",  label: "Targets",   icon: <Crosshair size={17} aria-hidden="true" /> },
+  { href: "/profiles", label: "Auth Profiles", icon: <KeyRound size={17} aria-hidden="true" /> },
   { href: "/history",  label: "History",   icon: <History size={17} aria-hidden="true" /> },
   { href: "/rules",    label: "Rules",     icon: <ListChecks size={17} aria-hidden="true" /> },
   { href: "/guide",    label: "Guide",     icon: <BookOpen size={17} aria-hidden="true" /> },

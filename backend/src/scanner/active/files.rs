@@ -1059,27 +1059,6 @@ pub(super) async fn check_file_upload(
 ) -> Vec<ScanFinding> {
     let mut findings = Vec::new();
 
-    let dangerous_exts: &[(&str, &str, &str)] = &[
-        (
-            "test.php",
-            "<?php echo 'rs_upload_test_'.phpversion(); ?>",
-            "php",
-        ),
-        (
-            "test.php5",
-            "<?php echo 'rs_upload_test_'.phpversion(); ?>",
-            "php5",
-        ),
-        ("test.phtml", "<?php echo 'rs_upload_test_'; ?>", "phtml"),
-        (
-            "test.asp",
-            "<% Response.Write(\"rs_upload_test_\") %>",
-            "asp",
-        ),
-        ("test.jsp", "<%= \"rs_upload_test_\" %>", "jsp"),
-        ("test.shtml", "<!--#echo var=\"DOCUMENT_ROOT\"-->", "shtml"),
-    ];
-    let execution_marker = "rs_upload_test_";
 
     let known_upload_paths = [
         "/upload",
@@ -1112,10 +1091,12 @@ pub(super) async fn check_file_upload(
     upload_endpoints.dedup_by(|a, b| a.path() == b.path());
     upload_endpoints.truncate(8);
 
+    let token = uuid::Uuid::new_v4().simple().to_string();
     for endpoint in &upload_endpoints {
-        for (filename, content, ext) in dangerous_exts {
+        for (ext, content) in UPLOAD_PROBES {
+            let filename = format!("rs{}.{ext}", &token[..8]);
             let part = reqwest::multipart::Part::bytes(content.as_bytes().to_vec())
-                .file_name(*filename)
+                .file_name(filename.clone())
                 .mime_str("application/octet-stream")
                 .unwrap_or_else(|_| reqwest::multipart::Part::bytes(content.as_bytes().to_vec()));
             let form = reqwest::multipart::Form::new().part("file", part);
@@ -1123,69 +1104,125 @@ pub(super) async fn check_file_upload(
             let Ok(resp) = client.post(endpoint.as_str()).multipart(form).send().await else {
                 continue;
             };
-
-            let status = resp.status().as_u16();
-            let headers = resp.headers().clone();
+            if !resp.status().is_success() && !resp.status().is_redirection() {
+                continue;
+            }
+            let location = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let body = resp.text().await.unwrap_or_default();
-            let cap = body.len().min(max_body_bytes);
-            let body_str = &body[..cap];
+            let body = &body[..body.len().min(max_body_bytes)];
 
-            if status == 200 || status == 201 {
-                if body_str.contains(execution_marker) {
-                    findings.push(ScanFinding {
-                        oob_token: None,
-                        id: rule.id.clone(),
-                        title: rule.title.clone(),
-                        severity: "critical".to_string(),
-                        confidence: "high".to_string(),
-                        url: endpoint.to_string(),
-                        parameter: Some(format!("file={filename}")),
-                        location: endpoint.path().to_string(),
-                        evidence: format!(
-                            "CRITICAL: Uploaded {ext} file executed by server -- RCE likely. Marker '{execution_marker}' returned in response."
-                        ),
-                        remediation: rule.remediation.clone(),
-                        references: rule.references.clone(),
-                        evidence_request: Some(format!(
-                            "POST {}\nContent-Type: multipart/form-data\n\nfile={filename}\n{}",
-                            endpoint,
-                            sample(content, 500)
-                        )),
-                        evidence_response: Some(format_probe_response(status, &headers, body_str, 2000)),
-                    });
-                    return findings;
+            for stored in stored_file_urls(endpoint, &filename, location.as_deref(), body) {
+                let Ok(fetched) = client.get(stored.clone()).send().await else {
+                    continue;
+                };
+                let status = fetched.status().as_u16();
+                if !fetched.status().is_success() {
+                    continue;
                 }
-                let url_sigs = ["/upload", "/files/", "/media/", "/static/", ext];
-                for sig in &url_sigs {
-                    if body_str.contains(sig) {
-                        findings.push(ScanFinding {
-                            oob_token: None,
-                            id: rule.id.clone(),
-                            title: rule.title.clone(),
-                            severity: rule.severity.clone(),
-                            confidence: "medium".to_string(),
-                            url: endpoint.to_string(),
-                            parameter: Some(format!("file={filename}")),
-                            location: endpoint.path().to_string(),
-                            evidence: format!(
-                                "Upload endpoint accepted {ext} file '{filename}' (HTTP {status}). Response suggests file was stored: {}",
-                                sample(body_str, 120)
-                            ),
-                            remediation: rule.remediation.clone(),
-                            references: rule.references.clone(),
-                            evidence_request: Some(format!(
-                                "POST {}\nContent-Type: multipart/form-data\n\nfile={filename}\n{}",
-                                endpoint,
-                                sample(content, 500)
-                            )),
-                            evidence_response: Some(format_probe_response(status, &headers, body_str, 2000)),
-                        });
-                        return findings;
-                    }
-                }
+                let headers = fetched.headers().clone();
+                let served = fetched.text().await.unwrap_or_default();
+                let served = &served[..served.len().min(max_body_bytes)];
+                let (severity, evidence) = if served.contains(UPLOAD_EXECUTION_PROOF) {
+                    (
+                        "critical",
+                        format!("Uploaded {ext} file '{filename}' is served from {stored} and was executed: it printed '{UPLOAD_EXECUTION_PROOF}', which only the server-side code computes. Remote code execution."),
+                    )
+                } else if served.contains(content) {
+                    (
+                        "medium",
+                        format!("Uploaded {ext} file '{filename}' is stored with its executable extension and served back from {stored}. It did not execute here, but a server configured to run .{ext} files would execute it."),
+                    )
+                } else {
+                    continue;
+                };
+                findings.push(ScanFinding {
+                    oob_token: None,
+                    id: rule.id.clone(),
+                    title: rule.title.clone(),
+                    severity: severity.to_string(),
+                    confidence: "high".to_string(),
+                    url: endpoint.to_string(),
+                    parameter: Some(format!("file={filename}")),
+                    location: endpoint.path().to_string(),
+                    evidence,
+                    remediation: rule.remediation.clone(),
+                    references: rule.references.clone(),
+                    evidence_request: Some(format!(
+                        "POST {endpoint}\nContent-Type: multipart/form-data\n\nfile={filename}\n{}\n\nGET {stored}",
+                        sample(content, 500)
+                    )),
+                    evidence_response: Some(format_probe_response(status, &headers, served, 2000)),
+                });
+                return findings;
             }
         }
     }
 
     findings
+}
+
+const UPLOAD_EXECUTION_PROOF: &str = "rs_upload_42";
+
+/// Code whose output (`rs_upload_42`) is computed at run time, so the stored
+/// source served back as text never contains the proof.
+const UPLOAD_PROBES: &[(&str, &str)] = &[
+    ("php", "<?php echo 'rs_up'.'load_'.(6*7); ?>"),
+    ("php5", "<?php echo 'rs_up'.'load_'.(6*7); ?>"),
+    ("phtml", "<?php echo 'rs_up'.'load_'.(6*7); ?>"),
+    ("asp", "<% Response.Write(\"rs_up\" & \"load_\" & (6*7)) %>"),
+    ("jsp", "<%= \"rs_up\" + \"load_\" + (6*7) %>"),
+];
+
+/// Where the upload response says the file now lives: a `Location` header or
+/// any path in the body that ends with the uploaded file name.
+fn stored_file_urls(endpoint: &Url, filename: &str, location: Option<&str>, body: &str) -> Vec<Url> {
+    let mut candidates: Vec<String> = location.into_iter().map(str::to_string).collect();
+    let mut rest = body;
+    while let Some(idx) = rest.find(filename) {
+        let end = idx + filename.len();
+        let start = rest[..idx]
+            .rfind(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '(' | '='))
+            .map_or(0, |i| i + 1);
+        candidates.push(rest[start..end].to_string());
+        rest = &rest[end..];
+    }
+    let mut urls: Vec<Url> = candidates
+        .iter()
+        .filter_map(|c| endpoint.join(c).ok())
+        .filter(|u| same_origin(u, endpoint) && u.path().ends_with(filename))
+        .collect();
+    urls.dedup();
+    urls
+}
+
+#[cfg(test)]
+mod upload_tests {
+    use super::*;
+
+    #[test]
+    fn upload_source_never_contains_its_execution_proof() {
+        for (ext, content) in UPLOAD_PROBES {
+            assert!(!content.contains(UPLOAD_EXECUTION_PROOF), "{ext}");
+        }
+    }
+
+    #[test]
+    fn stored_url_comes_from_the_response_not_a_guess() {
+        let endpoint = Url::parse("http://shop.test/upload").unwrap();
+        let found = stored_file_urls(&endpoint, "rsab12cd34.php", None, r#"<a href="/uploads/rsab12cd34.php">file</a>"#);
+        assert_eq!(found, vec![Url::parse("http://shop.test/uploads/rsab12cd34.php").unwrap()]);
+
+        let redirected = stored_file_urls(&endpoint, "rsab12cd34.php", Some("/files/rsab12cd34.php"), "");
+        assert_eq!(redirected, vec![Url::parse("http://shop.test/files/rsab12cd34.php").unwrap()]);
+
+        let nav_only = stored_file_urls(&endpoint, "rsab12cd34.php", None, r#"<a href="/upload">Upload</a> Stored as 9f2e.bin"#);
+        assert!(nav_only.is_empty());
+
+        let offsite = stored_file_urls(&endpoint, "rsab12cd34.php", None, "https://cdn.other.test/rsab12cd34.php");
+        assert!(offsite.is_empty());
+    }
 }

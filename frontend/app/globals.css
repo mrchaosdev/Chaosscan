@@ -4026,3 +4026,370 @@ code {
   .jobRunHead { grid-template-columns: 18px 1fr; }
   .jobRunHead .sevMini, .jobRunHead .jobRunPages { display: none; }
 }
+
+.ghostButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 750;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ghostButton:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent-dark);
+}
+
+.ghostButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.runButton.compact {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+  box-shadow: none;
+}
+
+.registryFilter {
+  min-width: 240px;
+}
+
+.registryFilter .selectTrigger {
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 7px 9px;
+}
+
+.formNotice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 12px 15px 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-soft);
+  padding: 9px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.formNotice.warn {
+  border-color: var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.formNotice.danger {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.formNotice.ok {
+  border-color: var(--pass);
+  background: var(--pass-bg);
+  color: var(--pass);
+}
+
+.formNotice code {
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+}
+
+.registryEditor {
+  display: grid;
+  gap: 12px;
+  margin: 14px 15px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 14px;
+}
+
+.registryEditor .formNotice {
+  margin: 0;
+}
+
+.registryEditorTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent-dark);
+}
+
+.registryEditorTitle strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.registryEditor .engagementPanel {
+  padding-top: 0;
+  border-top: none;
+}
+
+.engagementPanel label.wide2 {
+  grid-column: span 2;
+}
+
+.engagementPanel textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 7px 9px;
+  outline: 0;
+  resize: vertical;
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  font-size: 12px;
+}
+
+.engagementPanel input:focus,
+.engagementPanel textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus);
+}
+
+.engagementPanel label.authInlineToggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.engagementPanel label.authInlineToggle span {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  text-transform: none;
+}
+
+.engagementPanel label.authInlineToggle input {
+  width: 16px;
+  min-height: 16px;
+  height: 16px;
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+
+.registryEditorActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.registryEditorActions .runButton {
+  padding: 0 16px;
+}
+
+.registryTable {
+  margin-top: 14px;
+}
+
+.registryHead,
+.registryRow {
+  display: grid;
+  gap: 12px;
+  align-items: center;
+  padding: 0 15px;
+}
+
+.registryHead {
+  min-height: 36px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-soft);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.registryRow {
+  min-height: 60px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  background: var(--surface);
+}
+
+.registryRowGroup,
+.targetGrid.registryRow {
+  border-bottom: 1px solid var(--line);
+}
+
+.registryRowGroup > .formNotice,
+.registryRowGroup > .inlineCheck {
+  margin: 0 15px 12px;
+}
+
+.profileGrid {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.5fr) minmax(0, 0.9fr) 150px 130px 200px;
+}
+
+.targetGrid {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.2fr) 190px;
+}
+
+.registryName {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.registryName strong,
+.registryName span,
+.registryName em {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.registryName strong {
+  font-size: 14px;
+}
+
+.registryName em {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: normal;
+}
+
+.registryChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  color: var(--ink);
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.chip.accent {
+  background: var(--accent-tint);
+  color: var(--accent-dark);
+}
+
+.chip.warn {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.rowActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.rowActions .iconButton {
+  width: 34px;
+  height: 34px;
+}
+
+.lastScanLink {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lastScanLink:hover .mutedText {
+  color: var(--accent-dark);
+  text-decoration: underline;
+}
+
+.scanStatusBadge.running,
+.scanStatusBadge.queued {
+  background: var(--accent-tint);
+  color: var(--accent-dark);
+}
+
+.inlineCheck {
+  display: flex;
+  gap: 8px;
+}
+
+.inlineCheck input {
+  flex: 1;
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 7px 10px;
+  outline: 0;
+}
+
+.inlineCheck input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus);
+}
+
+.inlineCheck .runButton {
+  min-height: 36px;
+  padding: 0 14px;
+}
+
+.profilePicker {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.profilePicker .selectTrigger {
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 7px 9px;
+}
+
+.profilePicker a {
+  color: var(--accent);
+}
+
+@media (max-width: 1100px) {
+  .profileGrid,
+  .targetGrid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .registryHead.profileGrid,
+  .registryHead.targetGrid {
+    display: none;
+  }
+
+  .rowActions {
+    justify-content: flex-start;
+  }
+
+  .engagementPanel label.wide2 {
+    grid-column: 1 / -1;
+  }
+}

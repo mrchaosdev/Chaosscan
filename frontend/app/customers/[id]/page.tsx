@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock3,
+  Crosshair,
   Download,
   FileCode2,
   FileText,
@@ -266,6 +267,14 @@ export default function JobDetailPage() {
                       <Printer size={15} aria-hidden="true" />
                     </button>
                   </div>
+                  <button
+                    className="ghostButton"
+                    type="button"
+                    onClick={() => router.push(`/targets?engagementId=${encodeURIComponent(engagementId)}`)}
+                    title="Saved targets for this job"
+                  >
+                    <Crosshair size={15} aria-hidden="true" /> Targets
+                  </button>
                   <button
                     className="runButton"
                     type="button"

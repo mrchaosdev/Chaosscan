@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { COOKIE_NAME, internalAuditHeaders, internalTokenHeader, verifySessionToken } from "@/lib/auth";
 
 const backendUrl = process.env.RULESCAN_BACKEND_URL ?? "http://127.0.0.1:5177";
 
@@ -14,6 +15,12 @@ export async function proxyBackend(path: string, options: ProxyBackendOptions = 
       ...fetchOptions,
       cache: "no-store",
     });
+    // Null-body statuses must be rebuilt without a body: `new Response("",
+    // { status: 204 })` throws, which the catch below would misreport as
+    // the backend being down.
+    if (response.status === 204 || response.status === 304) {
+      return new NextResponse(null, { status: response.status });
+    }
     const payload = await response.text();
 
     return new NextResponse(payload, {
@@ -49,4 +56,23 @@ export async function proxyBackend(path: string, options: ProxyBackendOptions = 
       }
     );
   }
+}
+
+export async function forwardAuthed(request: NextRequest, backendPath: string) {
+  const token = request.cookies.get(COOKIE_NAME)?.value;
+  if (!verifySessionToken(token)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const method = request.method.toUpperCase();
+  const hasBody = method !== "GET" && method !== "HEAD" && method !== "DELETE";
+  const search = request.nextUrl.searchParams.toString();
+  return proxyBackend(`${backendPath}${search ? `?${search}` : ""}`, {
+    method,
+    headers: {
+      ...(hasBody ? { "content-type": request.headers.get("content-type") ?? "application/json" } : {}),
+      ...internalTokenHeader(),
+      ...internalAuditHeaders(token),
+    },
+    body: hasBody ? await request.text() : undefined,
+  });
 }

@@ -44,7 +44,7 @@ struct RuleProbeContext<'a> {
     form_actions: &'a [Url],
     form_probes: &'a [FormProbe],
     max_body_bytes: usize,
-    has_auth_context: bool,
+    anonymous_client: Option<&'a Client>,
     oob_base_url: Option<&'a str>,
     baseline: Option<&'a ResponseBaseline>,
 }
@@ -146,7 +146,9 @@ pub(super) struct ActiveCheckContext<'a> {
     pub(super) max_body_bytes: usize,
     pub(super) active_rule_timeout_secs: u64,
     pub(super) pages_total: usize,
-    pub(super) has_auth_context: bool,
+    /// A client with no session, present only when the scan is authenticated,
+    /// so checks can tell protected content from public content.
+    pub(super) anonymous_client: Option<&'a Client>,
     /// Base URL for out-of-band callback confirmation of blind SSRF/XXE/
     /// command-injection (see `crate::oob`). `None` when
     /// `RULESCAN_OOB_BASE_URL` isn't configured — the OOB-capable checks
@@ -204,7 +206,7 @@ where
         form_actions: context.form_actions,
         form_probes: context.form_probes,
         max_body_bytes: context.max_body_bytes,
-        has_auth_context: context.has_auth_context,
+        anonymous_client: context.anonymous_client,
         oob_base_url: context.oob_base_url,
         baseline: baseline.as_ref(),
     };
@@ -242,8 +244,11 @@ where
     let mut completed = 0usize;
     while let Some((check_name, rule_title, result)) = stream.next().await {
         completed += 1;
-        match result {
-            Ok(mut rule_findings) => findings.append(&mut rule_findings),
+        let message = match result {
+            Ok(mut rule_findings) => {
+                findings.append(&mut rule_findings);
+                format!("Active check {completed}/{total}: {check_name}")
+            }
             Err(_) => {
                 tracing::warn!(
                     check = %check_name,
@@ -251,15 +256,18 @@ where
                     timeout_secs,
                     "active check timed out"
                 );
+                format!(
+                    "Active check {completed}/{total}: {check_name} timed out after {timeout_secs}s; its coverage is incomplete"
+                )
             }
-        }
+        };
 
         on_progress(ScanProgressEvent {
             phase: format!("active:{check_name}"),
             percent: active_rule_percent(completed, total),
             pages_seen: context.crawled_urls.len(),
             pages_total: context.pages_total,
-            message: format!("Active check {completed}/{total}: {check_name}"),
+            message,
         })
         .await;
     }
@@ -281,7 +289,7 @@ async fn run_active_rule(ctx: RuleProbeContext<'_>, rule: &Rule) -> Vec<ScanFind
         form_actions,
         form_probes,
         max_body_bytes,
-        has_auth_context,
+        anonymous_client,
         oob_base_url,
         baseline,
     } = ctx;
@@ -300,7 +308,7 @@ async fn run_active_rule(ctx: RuleProbeContext<'_>, rule: &Rule) -> Vec<ScanFind
             .into_iter()
             .collect(),
         "http_method_probe" => surface::check_http_methods(client, base_url, rule).await,
-        "cors_origin_reflect" => surface::check_cors_reflect(client, base_url, rule)
+        "cors_origin_reflect" => surface::check_cors_reflect(client, base_url, crawled_urls, rule)
             .await
             .into_iter()
             .collect(),
@@ -350,7 +358,7 @@ async fn run_active_rule(ctx: RuleProbeContext<'_>, rule: &Rule) -> Vec<ScanFind
             .await
         }
         "idor_probe" => {
-            access::check_idor(client, crawled_urls, rule, max_body_bytes, has_auth_context).await
+            access::check_idor(client, anonymous_client, crawled_urls, rule, max_body_bytes).await
         }
         "rate_limit_probe" => {
             access::check_rate_limiting(client, base_url, crawled_urls, rule).await

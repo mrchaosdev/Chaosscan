@@ -226,7 +226,7 @@
       "enabled": true,
       "mode": "passive",
       "check": "cors_wildcard",
-      "severity": "medium",
+      "severity": "info",
       "confidence": "high",
       "params": {},
       "remediation": "Restrict Access-Control-Allow-Origin to an explicit allowlist. Never combine * with Access-Control-Allow-Credentials: true.",

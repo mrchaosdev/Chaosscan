@@ -10,6 +10,14 @@ use uuid::Uuid;
 
 use crate::scanner::{LoginConfig, ScanFinding, ScanOptions, ScanReport, ScannedPage};
 
+mod credential_profiles;
+mod targets;
+
+pub use credential_profiles::{
+    CredentialMetadata, CredentialProfileDraft, CredentialProfileSummary, CredentialSecrets,
+};
+pub use targets::{TargetDraft, TargetLastScan, TargetSummary};
+
 /// (custom_headers, login, secondary_login) decoded from a claimed scan job row.
 type DecodedJobCredentials = (HashMap<String, String>, Option<LoginConfig>, Option<LoginConfig>);
 
@@ -26,6 +34,21 @@ pub struct ScanJobRecord {
     pub authorized: bool,
     pub status: String,
     pub engagement_id: Option<Uuid>,
+    pub attempt_count: i32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LostJobSweep {
+    pub requeued: u64,
+    pub dead_lettered: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LostJobPolicy {
+    pub heartbeat_stale_secs: i64,
+    pub legacy_progress_stale_secs: i64,
+    pub legacy_max_age_since_queued_secs: i64,
+    pub max_attempts: i32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -269,6 +292,8 @@ pub struct ScanRunDraft<'a> {
     pub authorized_by: Option<&'a str>,
     pub scope_hosts: &'a [String],
     pub scan_engine: &'a str,
+    pub target_id: Option<Uuid>,
+    pub credential_profile_id: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -362,6 +387,7 @@ impl Database {
                 authorized_by, scope_hosts, status, scan_engine, active_checks, max_pages,
                 authorized, custom_headers, login_config, custom_headers_enc, login_config_enc,
                 secondary_login_config, secondary_login_config_enc,
+                target_id, credential_profile_id,
                 progress_percent, progress_phase, pages_seen,
                 estimated_total_pages, progress_message, last_progress_at, finding_count,
                 critical_count, high_count, medium_count, low_count, pages, queued_at,
@@ -369,7 +395,7 @@ impl Database {
             )
             VALUES (
                 $1, $2, $3, $4, $5, $6, $7, $8, 'queued', $9, $10, $11, $12, $13, $14, $15, $16,
-                $17, $18,
+                $17, $18, $19, $20,
                 0, 'queued', 0, $11, 'Queued for worker', now(), 0, 0, 0, 0, 0,
                 '[]'::jsonb, now(), now(), now()
             );
@@ -393,6 +419,8 @@ impl Database {
         .bind(login_enc)
         .bind(secondary_login_json)
         .bind(secondary_login_enc)
+        .bind(draft.target_id)
+        .bind(draft.credential_profile_id)
         .execute(&self.pool)
         .await?;
         Ok(id)
@@ -574,9 +602,13 @@ impl Database {
         Ok(())
     }
 
+    /// Claims the oldest eligible queued job for `worker_id`, starting its
+    /// lease (`heartbeat_at = now()`) and counting the attempt. The caller
+    /// must keep the lease alive with [`Database::heartbeat`].
     pub async fn claim_next_job(
         &self,
         engines: &[String],
+        worker_id: &str,
         credential_key: Option<&[u8; crate::crypto::KEY_LEN]>,
     ) -> Result<Option<ScanJobRecord>> {
         let Some(row) = sqlx::query(
@@ -603,6 +635,9 @@ impl Database {
                 progress_message = 'Worker claimed scan',
                 last_progress_at = now(),
                 started_at = COALESCE(started_at, now()),
+                worker_id = $2,
+                heartbeat_at = now(),
+                attempt_count = scan_runs.attempt_count + 1,
                 updated_at = now()
             FROM next_job
             WHERE scan_runs.id = next_job.id
@@ -611,10 +646,11 @@ impl Database {
                       scan_runs.custom_headers, scan_runs.login_config,
                       scan_runs.custom_headers_enc, scan_runs.login_config_enc,
                       scan_runs.secondary_login_config, scan_runs.secondary_login_config_enc,
-                      scan_runs.scan_engine, scan_runs.engagement_id;
+                      scan_runs.scan_engine, scan_runs.engagement_id, scan_runs.attempt_count;
             "#,
         )
         .bind(engines)
+        .bind(sanitize_text(worker_id))
         .fetch_optional(&self.pool)
         .await?
         else {
@@ -693,7 +729,7 @@ impl Database {
             Err(error) => {
                 let message = format!("Worker error: {error:#}");
                 tracing::error!(scan_id = %job_id, error = %error, "failed to decode scan job credentials");
-                self.mark_failed(job_id, &message).await?;
+                self.mark_failed(job_id, worker_id, &message).await?;
                 return Ok(None);
             }
         };
@@ -704,6 +740,7 @@ impl Database {
             status: row.try_get("status")?,
             authorized: row.try_get("authorized")?,
             engagement_id: row.try_get("engagement_id")?,
+            attempt_count: row.try_get("attempt_count")?,
             options: ScanOptions {
                 active_checks: row.try_get("active_checks")?,
                 max_pages: row.try_get::<i32, _>("max_pages")? as usize,
@@ -715,40 +752,180 @@ impl Database {
         }))
     }
 
-    pub async fn fail_stale_running_jobs(&self, stale_secs: i64, max_age_secs: i64) -> Result<u64> {
-        let message = "Worker heartbeat expired before scan completed";
-        let rows = sqlx::query(
+    /// Renews the lease on a running job. Returns `false` when `worker_id`
+    /// no longer owns it (it was requeued after a missed heartbeat, canceled,
+    /// or finished): the caller must stop working on it and write nothing.
+    pub async fn heartbeat(&self, scan_id: Uuid, worker_id: &str) -> Result<bool> {
+        let result = sqlx::query(
+            r#"
+            UPDATE scan_runs
+            SET heartbeat_at = now()
+            WHERE id = $1 AND worker_id = $2 AND status = 'running';
+            "#,
+        )
+        .bind(scan_id)
+        .bind(worker_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// Hands a running job back to the queue without using up an attempt.
+    /// Returns `false` if `worker_id` had already lost the lease.
+    pub async fn release_job(&self, scan_id: Uuid, worker_id: &str, reason: &str) -> Result<bool> {
+        let message = truncate(reason, 1000);
+        let result = sqlx::query(
+            r#"
+            UPDATE scan_runs
+            SET status = 'queued',
+                worker_id = NULL,
+                heartbeat_at = NULL,
+                attempt_count = GREATEST(attempt_count - 1, 0),
+                progress_percent = 0,
+                progress_phase = 'queued',
+                progress_message = $3,
+                pages_seen = 0,
+                error_message = NULL,
+                started_at = NULL,
+                queued_at = now(),
+                last_progress_at = now(),
+                updated_at = now()
+            WHERE id = $1 AND worker_id = $2 AND status = 'running';
+            "#,
+        )
+        .bind(scan_id)
+        .bind(worker_id)
+        .bind(&message)
+        .execute(&self.pool)
+        .await?;
+        let released = result.rows_affected() > 0;
+        if released {
+            self.insert_progress_event(scan_id, "queued", 0, 0, 0, &message)
+                .await?;
+        }
+        Ok(released)
+    }
+
+    pub async fn recover_lost_jobs(&self, policy: LostJobPolicy) -> Result<LostJobSweep> {
+        let mut sweep = LostJobSweep::default();
+
+        let aged_out = sqlx::query(
             r#"
             UPDATE scan_runs
             SET status = 'failed',
                 progress_phase = 'failed',
-                progress_message = $3,
-                error_message = $3,
+                progress_message = $2,
+                error_message = $2,
                 last_progress_at = now(),
                 finished_at = now(),
                 updated_at = now(),
                 progress_percent = LEAST(GREATEST(progress_percent, 1), 99)
             WHERE status = 'running'
-              AND (
-                  COALESCE(last_progress_at, started_at, updated_at, created_at) < now() - ($1 * INTERVAL '1 second')
-                  OR COALESCE(queued_at, created_at) < now() - ($2 * INTERVAL '1 second')
-              )
-            RETURNING id;
+              AND heartbeat_at IS NULL
+              AND COALESCE(queued_at, created_at) < now() - ($1 * INTERVAL '1 second')
+            RETURNING id, progress_message;
             "#,
         )
-        .bind(stale_secs)
-        .bind(max_age_secs)
-        .bind(message)
+        .bind(policy.legacy_max_age_since_queued_secs)
+        .bind("Scan exceeded the maximum job age without a worker heartbeat")
         .fetch_all(&self.pool)
         .await?;
+        sweep.dead_lettered += aged_out.len() as u64;
+        self.record_sweep_events(&aged_out, "failed", 100).await?;
 
-        for row in &rows {
+        const LOST: &str = r#"
+            status = 'running'
+            AND (
+                (heartbeat_at IS NOT NULL
+                    AND heartbeat_at < now() - ($1 * INTERVAL '1 second'))
+                OR (heartbeat_at IS NULL
+                    AND COALESCE(last_progress_at, started_at, updated_at, created_at)
+                        < now() - ($2 * INTERVAL '1 second'))
+            )
+        "#;
+
+        let requeued = sqlx::query(&format!(
+            r#"
+            UPDATE scan_runs
+            SET status = 'queued',
+                worker_id = NULL,
+                heartbeat_at = NULL,
+                progress_percent = 0,
+                progress_phase = 'queued',
+                progress_message = format(
+                    'Worker lost (no heartbeat); requeued for attempt %s of %s',
+                    attempt_count + 1, $3::int
+                ),
+                pages_seen = 0,
+                error_message = NULL,
+                started_at = NULL,
+                queued_at = now(),
+                last_progress_at = now(),
+                updated_at = now()
+            WHERE {LOST} AND attempt_count < $3
+            RETURNING id, progress_message;
+            "#
+        ))
+        .bind(policy.heartbeat_stale_secs)
+        .bind(policy.legacy_progress_stale_secs)
+        .bind(policy.max_attempts)
+        .fetch_all(&self.pool)
+        .await?;
+        sweep.requeued += requeued.len() as u64;
+        self.record_sweep_events(&requeued, "queued", 0).await?;
+
+        let dead = sqlx::query(&format!(
+            r#"
+            UPDATE scan_runs
+            SET status = 'failed',
+                progress_phase = 'failed',
+                progress_message = format(
+                    'Worker lost on attempt %s of %s; giving up (dead-lettered)',
+                    attempt_count, $3::int
+                ),
+                error_message = format(
+                    'Worker lost on attempt %s of %s; giving up (dead-lettered)',
+                    attempt_count, $3::int
+                ),
+                last_progress_at = now(),
+                finished_at = now(),
+                updated_at = now(),
+                progress_percent = LEAST(GREATEST(progress_percent, 1), 99)
+            WHERE {LOST} AND attempt_count >= $3
+            RETURNING id, progress_message;
+            "#
+        ))
+        .bind(policy.heartbeat_stale_secs)
+        .bind(policy.legacy_progress_stale_secs)
+        .bind(policy.max_attempts)
+        .fetch_all(&self.pool)
+        .await?;
+        sweep.dead_lettered += dead.len() as u64;
+        self.record_sweep_events(&dead, "failed", 100).await?;
+
+        Ok(sweep)
+    }
+
+    async fn record_sweep_events(
+        &self,
+        rows: &[sqlx::postgres::PgRow],
+        phase: &str,
+        percent: i32,
+    ) -> Result<()> {
+        for row in rows {
             let scan_id: Uuid = row.try_get("id")?;
-            self.insert_progress_event(scan_id, "failed", 100, 0, 0, message)
-                .await?;
+            let message: Option<String> = row.try_get("progress_message")?;
+            self.insert_progress_event(
+                scan_id,
+                phase,
+                percent,
+                0,
+                0,
+                message.as_deref().unwrap_or(phase),
+            )
+            .await?;
         }
-
-        Ok(rows.len() as u64)
+        Ok(())
     }
 
     pub async fn fail_stale_queued_jobs(&self, stale_secs: i64) -> Result<u64> {
@@ -875,7 +1052,9 @@ impl Database {
         Ok(row.try_get::<String, _>("status")? == "canceled")
     }
 
-    pub async fn mark_failed(&self, scan_id: Uuid, error: &str) -> Result<()> {
+    /// Returns `false` when `worker_id` no longer holds a running lease on the
+    /// job (it was canceled or handed to another worker), and writes nothing.
+    pub async fn mark_failed(&self, scan_id: Uuid, worker_id: &str, error: &str) -> Result<bool> {
         let message = truncate(error, 2000);
         let result = sqlx::query(
             r#"
@@ -887,18 +1066,20 @@ impl Database {
                 last_progress_at = now(),
                 finished_at = now(),
                 updated_at = now()
-            WHERE id = $1 AND status != 'canceled';
+            WHERE id = $1 AND worker_id = $3 AND status = 'running';
             "#,
         )
         .bind(scan_id)
         .bind(&message)
+        .bind(worker_id)
         .execute(&self.pool)
         .await?;
-        if result.rows_affected() > 0 {
+        let recorded = result.rows_affected() > 0;
+        if recorded {
             self.insert_progress_event(scan_id, "failed", 100, 0, 0, &message)
                 .await?;
         }
-        Ok(())
+        Ok(recorded)
     }
 
     pub async fn update_scan_progress(
@@ -981,15 +1162,13 @@ impl Database {
         Ok(())
     }
 
-    pub async fn complete_scan(&self, report: &ScanReport) -> Result<()> {
+    /// Same lease rule as [`Database::mark_failed`].
+    pub async fn complete_scan(&self, report: &ScanReport, worker_id: &str) -> Result<bool> {
         let scan_id = report
             .scan_id
             .as_deref()
             .and_then(|id| Uuid::parse_str(id).ok())
             .context("completed report is missing a valid scan_id")?;
-        if self.is_scan_canceled(scan_id).await? {
-            return Ok(());
-        }
         let started_at = parse_rfc3339(&report.started_at)?;
         let finished_at = parse_rfc3339(&report.finished_at)?;
         let counts = SeverityCounts::from_findings(&report.findings);
@@ -1022,7 +1201,7 @@ impl Database {
                 started_at = $11,
                 finished_at = $12,
                 updated_at = now()
-            WHERE id = $1 AND status != 'canceled';
+            WHERE id = $1 AND worker_id = $15 AND status = 'running';
             "#,
         )
         .bind(scan_id)
@@ -1039,12 +1218,13 @@ impl Database {
         .bind(finished_at)
         .bind(sanitize_text(&report.options.engine))
         .bind(pages.len() as i32)
+        .bind(worker_id)
         .execute(&mut *tx)
         .await?;
 
         if update_result.rows_affected() == 0 {
             tx.rollback().await?;
-            return Ok(());
+            return Ok(false);
         }
 
         sqlx::query("DELETE FROM scan_pages WHERE scan_id = $1")
@@ -1113,7 +1293,7 @@ impl Database {
             "Scan completed",
         )
         .await?;
-        Ok(())
+        Ok(true)
     }
 
     pub async fn append_scan_findings(

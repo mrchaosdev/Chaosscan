@@ -153,32 +153,31 @@ pub(super) async fn check_http_methods(
 ) -> Vec<ScanFinding> {
     let mut findings = Vec::new();
 
+    let canary = format!("rs-trace-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
     if let Ok(response) = client
         .request(
             Method::from_bytes(b"TRACE").expect("TRACE is a valid method"),
             base_url.clone(),
         )
+        .header("X-Rulescan-Trace", &canary)
         .send()
         .await
     {
         let status = response.status().as_u16();
         let headers = response.headers().clone();
-        let body = response_text(response, 2000).await;
-        if status == 200 {
-            findings.push(finding(
+        let body = response_text(response, 8000).await;
+        if status == 200 && body.contains(&canary) {
+            let mut xst = finding(
                 rule,
                 base_url,
                 Some("TRACE".to_string()),
                 "active probe",
                 format!(
-                    "TRACE {base_url} returned HTTP 200 -- enables Cross-Site Tracing (XST)."
+                    "TRACE {base_url} echoed the request back, including the X-Rulescan-Trace header value '{canary}' -- Cross-Site Tracing (XST) can read headers such as cookies and Authorization."
                 ),
-            ));
-        }
-        if status == 200 {
-            if let Some(finding) = findings.last_mut() {
-                set_http_evidence(finding, "TRACE", base_url, None, status, &headers, &body);
-            }
+            );
+            set_http_evidence(&mut xst, "TRACE", base_url, None, status, &headers, &body);
+            findings.push(xst);
         }
     }
 
@@ -221,45 +220,43 @@ pub(super) async fn check_http_methods(
 pub(super) async fn check_cors_reflect(
     client: &Client,
     base_url: &Url,
+    crawled_urls: &[Url],
     rule: &Rule,
 ) -> Option<ScanFinding> {
     let probe_origin = "https://evil.rulescan-probe.invalid";
-    let response = client
-        .get(base_url.clone())
-        .header("Origin", probe_origin)
-        .send()
-        .await
-        .ok()?;
-
-    let status = response.status().as_u16();
-    let headers = response.headers().clone();
-    let acao = header_value(&headers, "access-control-allow-origin")?;
-    if !acao.trim().eq_ignore_ascii_case(probe_origin) {
-        return None;
-    }
-
-    let with_creds = header_value(&headers, "access-control-allow-credentials")
-        .map(|v| v.trim().eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
-
-    let body = response_text(response, 2000).await;
-    let mut cors_finding = finding(
-        rule,
-        base_url,
-        None,
-        "active probe",
-        format!(
-            "Probe origin ({probe_origin}) reflected in ACAO: {acao}{}.",
+    for url in std::iter::once(base_url).chain(crawled_urls.iter().filter(|u| *u != base_url)).take(20) {
+        let Ok(response) = client.get(url.clone()).header("Origin", probe_origin).send().await else {
+            continue;
+        };
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let reflected = header_value(&headers, "access-control-allow-origin")
+            .is_some_and(|acao| acao.trim().eq_ignore_ascii_case(probe_origin));
+        if !reflected {
+            continue;
+        }
+        let with_creds = header_value(&headers, "access-control-allow-credentials")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+        let body = response_text(response, 2000).await;
+        let mut cors_finding = finding(
+            rule,
+            url,
+            None,
+            "active probe",
             if with_creds {
-                " with ACAC: true -- credential leakage risk"
+                format!("{url} reflects any Origin ({probe_origin}) in Access-Control-Allow-Origin with Access-Control-Allow-Credentials: true, so any website can read this response with the victim's cookies.")
             } else {
-                ""
-            }
-        ),
-    );
-    cors_finding.evidence_request = Some(format!("GET {base_url}\nOrigin: {probe_origin}"));
-    cors_finding.evidence_response = Some(format_probe_response(status, &headers, &body, 2000));
-    Some(cors_finding)
+                format!("{url} reflects any Origin ({probe_origin}) in Access-Control-Allow-Origin, but without credentials, so other sites can read only what an anonymous visitor could.")
+            },
+        );
+        if !with_creds {
+            cors_finding.severity = "low".to_string();
+        }
+        cors_finding.evidence_request = Some(format!("GET {url}\nOrigin: {probe_origin}"));
+        cors_finding.evidence_response = Some(format_probe_response(status, &headers, &body, 2000));
+        return Some(cors_finding);
+    }
+    None
 }
 
 // --- Reflected XSS probe ---

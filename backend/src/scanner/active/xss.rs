@@ -144,33 +144,22 @@ pub(super) async fn check_reflected_xss(
             break 'outer;
         }
 
-        // --- Step 3: JS context check -- nonce in <script> block without escaping ---
-        // Inject a JS-breaking payload and check if it appears inside script tags
-        let js_val = format!("{nonce}'-alert(1)-'");
-        let js_url = build_probe_url(url, orig_pairs, probe_key, &js_val);
-        let js_url_str = js_url.to_string();
-        let Ok(r3) = client.get(js_url).send().await else {
-            continue;
-        };
-        let status3 = r3.status().as_u16();
-        let Ok(b3) = r3.bytes().await else { continue };
-        let body3 = String::from_utf8_lossy(&b3[..b3.len().min(max_body_bytes)]);
-
-        // Check if our marker appears inside a <script> block
-        if let Some(script_start) = body3.to_lowercase().find("<script") {
-            let script_area = &body3[script_start..];
-            if script_area.contains(nonce)
-                && !script_area.contains(&format!("{nonce}\\x27"))
-                && !script_area.contains(&format!("{nonce}\\'"))
-            {
-                let idx = script_area.find(nonce).unwrap_or(0) + script_start;
-                let start = idx.saturating_sub(40);
-                let end = (idx + 120).min(body3.len());
+        for quote in ['\'', '"'] {
+            let js_val = format!("{nonce}{quote}-alert(1)-{quote}");
+            let js_url = build_probe_url(url, orig_pairs, probe_key, &js_val);
+            let js_url_str = js_url.to_string();
+            let Ok(r3) = client.get(js_url).send().await else {
+                continue;
+            };
+            let status3 = r3.status().as_u16();
+            let Ok(b3) = r3.bytes().await else { continue };
+            let body3 = String::from_utf8_lossy(&b3[..b3.len().min(max_body_bytes)]);
+            if let Some(context) = js_string_breakout(&body3, &js_val, quote) {
                 findings.push(finding(
                     rule, url, Some(probe_key.clone()), "active probe",
                     format!(
-                        "Parameter '{probe_key}' reflects unescaped value inside <script> block -- JS injection / XSS: ...{}...",
-                        sample(&body3[start..end], 200)
+                        "Parameter '{probe_key}' is reflected inside an executable <script> {context}, and the injected {quote} closes it, so -alert(1)- runs as code: ...{}...",
+                        sample(&js_val, 200)
                     ),
                 ));
                 if let Some(f) = findings.last_mut() {
@@ -494,3 +483,130 @@ pub(super) async fn check_stored_xss(
 }
 
 // --- IDOR probe ---
+
+/// Where `payload` is reflected verbatim inside an executable `<script>`
+/// element and its `quote` ends the JS string that encloses it (or it lands
+/// outside any string), returns a description of that context.
+fn js_string_breakout(body: &str, payload: &str, quote: char) -> Option<&'static str> {
+    let lower = body.to_lowercase();
+    let mut from = 0;
+    while let Some(open) = lower[from..].find("<script").map(|i| i + from) {
+        let tag_end = lower[open..].find('>')? + open;
+        let close = lower[tag_end..].find("</script").map_or(body.len(), |i| i + tag_end);
+        from = close;
+        if !script_tag_executes(&lower[open..=tag_end]) {
+            continue;
+        }
+        let content = &body[tag_end + 1..close];
+        let Some(at) = content.find(payload) else {
+            continue;
+        };
+        match js_quote_state(&content[..at]) {
+            None => return Some("outside any string literal"),
+            Some(q) if q == quote => return Some(if quote == '"' { "double-quoted string" } else { "single-quoted string" }),
+            Some(_) => {}
+        }
+    }
+    None
+}
+
+fn script_tag_executes(open_tag: &str) -> bool {
+    let Some(idx) = open_tag.find("type=") else {
+        return true;
+    };
+    let value = open_tag[idx + 5..]
+        .trim_start_matches(['"', '\''])
+        .split(|c: char| c == '"' || c == '\'' || c.is_whitespace() || c == '>')
+        .next()
+        .unwrap_or("");
+    matches!(
+        value,
+        "" | "text/javascript" | "application/javascript" | "module" | "text/ecmascript" | "application/ecmascript"
+    )
+}
+
+/// The string delimiter open at the end of `js`, honoring backslash escapes
+/// and skipping comments; `None` when the position is outside any string.
+fn js_quote_state(js: &str) -> Option<char> {
+    let mut chars = js.chars().peekable();
+    let mut open: Option<char> = None;
+    while let Some(c) = chars.next() {
+        match open {
+            Some(q) => {
+                if c == '\\' {
+                    chars.next();
+                } else if c == q {
+                    open = None;
+                }
+            }
+            None => match c {
+                '\'' | '"' | '`' => open = Some(c),
+                '/' if chars.peek() == Some(&'/') => {
+                    for n in chars.by_ref() {
+                        if n == '\n' {
+                            break;
+                        }
+                    }
+                }
+                '/' if chars.peek() == Some(&'*') => {
+                    chars.next();
+                    let mut prev = ' ';
+                    for n in chars.by_ref() {
+                        if prev == '*' && n == '/' {
+                            break;
+                        }
+                        prev = n;
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+    open
+}
+
+#[cfg(test)]
+mod js_context_tests {
+    use super::*;
+
+    const P1: &str = "rsn'-alert(1)-'";
+    const P2: &str = "rsn\"-alert(1)-\"";
+
+    #[test]
+    fn single_quote_breaks_a_single_quoted_string() {
+        let page = format!("<script>var term = '{P1}';</script>");
+        assert!(js_string_breakout(&page, P1, '\'').is_some());
+    }
+
+    #[test]
+    fn single_quote_inside_a_double_quoted_string_is_inert() {
+        let page = format!("<script>var term = \"{P1}\";</script>");
+        assert!(js_string_breakout(&page, P1, '\'').is_none());
+    }
+
+    #[test]
+    fn json_data_blocks_never_execute() {
+        let page = format!("<script type=\"application/json\" id=\"state\">\"{P1}\"</script>");
+        assert!(js_string_breakout(&page, P1, '\'').is_none());
+        let page = format!("<script type=\"application/json\">{{\"q\": '{P1}'}}</script>");
+        assert!(js_string_breakout(&page, P1, '\'').is_none());
+    }
+
+    #[test]
+    fn escaped_quotes_do_not_break_out() {
+        let page = "<script>var term = 'rsn\\'-alert(1)-\\'';</script>";
+        assert!(js_string_breakout(page, P1, '\'').is_none());
+    }
+
+    #[test]
+    fn reflection_after_the_script_is_not_script_context() {
+        let page = format!("<script>init();</script><p>{P1}</p>");
+        assert!(js_string_breakout(&page, P1, '\'').is_none());
+    }
+
+    #[test]
+    fn double_quote_breaks_a_double_quoted_string() {
+        let page = format!("<script>var term = \"{P2}\";</script>");
+        assert!(js_string_breakout(&page, P2, '"').is_some());
+    }
+}

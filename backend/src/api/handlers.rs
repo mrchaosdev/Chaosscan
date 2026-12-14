@@ -126,7 +126,7 @@ pub(super) async fn create_scan_job(
     Json(request): Json<ScanRequest>,
 ) -> Result<(StatusCode, Json<ScanJobResponse>), ApiError> {
     let actor = actor_from_headers(&headers);
-    let (scan_id, target, options) = enqueue_scan(&state, request, actor.as_deref()).await?;
+    let (scan_id, target, options) = enqueue_scan(&state, request, actor.as_deref(), EnqueueContext::default()).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(ScanJobResponse {
@@ -159,6 +159,11 @@ pub(super) async fn run_scan_compat(
         }
         let active_checks = request.active_checks.unwrap_or(defaults.active_checks);
         ensure_authorized(active_checks, request.authorized)?;
+        if request.credential_profile_id.is_some() {
+            return Err(ApiError::BadRequest(
+                "credential profiles require PostgreSQL persistence".to_string(),
+            ));
+        }
         let target = normalize_allowed_target(&request.target, &state.config)
             .await
             .map_err(|error| ApiError::BadRequest(error.to_string()))?;
@@ -178,7 +183,7 @@ pub(super) async fn run_scan_compat(
     }
 
     let actor = actor_from_headers(&headers);
-    let (scan_id, _, _) = enqueue_scan(&state, request, actor.as_deref()).await?;
+    let (scan_id, _, _) = enqueue_scan(&state, request, actor.as_deref(), EnqueueContext::default()).await?;
     let deadline = Instant::now() + Duration::from_secs(state.config.inline_scan_wait_secs);
 
     loop {
@@ -401,10 +406,16 @@ pub(super) async fn get_scan_markdown_report(
         .into_response())
 }
 
-async fn enqueue_scan(
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct EnqueueContext {
+    pub target_id: Option<Uuid>,
+}
+
+pub(super) async fn enqueue_scan(
     state: &AppState,
-    request: ScanRequest,
+    mut request: ScanRequest,
     actor: Option<&str>,
+    context: EnqueueContext,
 ) -> Result<(Uuid, String, ScanOptions), ApiError> {
     let defaults = scan_profile_defaults(request.profile.as_deref())?;
     let engine = normalize_engine(request.engine.as_deref().or(defaults.engine))?;
@@ -412,13 +423,15 @@ async fn enqueue_scan(
         || matches!(engine.as_str(), "zap" | "nmap" | "nikto");
     let authorized = request.authorized.unwrap_or(false);
     ensure_authorized(active_checks, request.authorized)?;
-    ensure_engine_auth_support(&engine, &request)?;
 
     let Some(db) = &state.db else {
         return Err(ApiError::BadRequest(
             "scan jobs require DATABASE_URL/PostgreSQL persistence".to_string(),
         ));
     };
+
+    let credential_profile = apply_credential_profile(state, db, &mut request).await?;
+    ensure_engine_auth_support(&engine, &request)?;
 
     let target = normalize_allowed_target(&request.target, &state.config)
         .await
@@ -478,6 +491,17 @@ async fn enqueue_scan(
         )
     };
 
+    if let Some((_, Some(bound_engagement))) = credential_profile {
+        if engagement_id != Some(bound_engagement) {
+            return Err(ApiError::BadRequest(
+                "this credential profile is bound to a different job; pick that job or a \
+                 profile that isn't bound to one"
+                    .to_string(),
+            ));
+        }
+    }
+    let credential_profile_id = credential_profile.map(|(id, _)| id);
+
     let options = ScanOptions {
         max_pages: state
             .config
@@ -501,6 +525,8 @@ async fn enqueue_scan(
                 authorized_by: resolved_authorized_by.as_deref(),
                 scope_hosts: &scope_hosts,
                 scan_engine: &engine,
+                target_id: context.target_id,
+                credential_profile_id,
             },
             state.config.credential_key.as_ref(),
         )
@@ -513,6 +539,8 @@ async fn enqueue_scan(
             "target": target.clone(),
             "engine": engine,
             "engagementId": engagement_id.map(|id| id.to_string()),
+            "targetId": context.target_id.map(|id| id.to_string()),
+            "credentialProfileId": credential_profile_id.map(|id| id.to_string()),
             "scopeHosts": scope_hosts,
             "activeChecks": active_checks,
             "maxPages": options.max_pages,
@@ -523,7 +551,42 @@ async fn enqueue_scan(
     Ok((scan_id, target, options))
 }
 
-fn actor_from_headers(headers: &HeaderMap) -> Option<String> {
+async fn apply_credential_profile(
+    state: &AppState,
+    db: &crate::db::Database,
+    request: &mut ScanRequest,
+) -> Result<Option<(Uuid, Option<Uuid>)>, ApiError> {
+    let Some(raw) = request
+        .credential_profile_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(None);
+    };
+    let id = Uuid::parse_str(raw)
+        .map_err(|_| ApiError::BadRequest("invalid credentialProfileId".to_string()))?;
+    if !request.custom_headers.is_empty()
+        || request.login.is_some()
+        || request.secondary_login.is_some()
+    {
+        return Err(ApiError::BadRequest(
+            "use either a saved credential profile or inline credentials, not both".to_string(),
+        ));
+    }
+    let Some((secrets, bound_engagement)) = db
+        .load_credential_secrets(id, state.config.credential_key.as_ref())
+        .await?
+    else {
+        return Err(ApiError::NotFound("credential profile not found".to_string()));
+    };
+    request.custom_headers = secrets.custom_headers;
+    request.login = secrets.login;
+    request.secondary_login = secrets.secondary_login;
+    Ok(Some((id, bound_engagement)))
+}
+
+pub(super) fn actor_from_headers(headers: &HeaderMap) -> Option<String> {
     headers
         .get("x-rulescan-actor")
         .and_then(|value| value.to_str().ok())
@@ -578,7 +641,7 @@ fn scan_profile_defaults(value: Option<&str>) -> Result<ScanProfileDefaults, Api
     }
 }
 
-fn normalize_engine(value: Option<&str>) -> Result<String, ApiError> {
+pub(super) fn normalize_engine(value: Option<&str>) -> Result<String, ApiError> {
     let engine = value.unwrap_or("rulescan").trim().to_lowercase();
     match engine.as_str() {
         "" | "rulescan" => Ok("rulescan".to_string()),
@@ -596,7 +659,9 @@ fn normalize_engine(value: Option<&str>) -> Result<String, ApiError> {
 /// them can apply RuleScan's login/custom-header auth options.
 fn ensure_engine_auth_support(engine: &str, request: &ScanRequest) -> Result<(), ApiError> {
     if matches!(engine, "zap" | "nmap" | "nikto")
-        && (request.login.is_some() || !request.custom_headers.is_empty())
+        && (request.login.is_some()
+            || request.secondary_login.is_some()
+            || !request.custom_headers.is_empty())
     {
         return Err(ApiError::BadRequest(format!(
             "{engine} engine does not apply RuleScan authentication options; use rulescan for authenticated scans"
@@ -605,7 +670,7 @@ fn ensure_engine_auth_support(engine: &str, request: &ScanRequest) -> Result<(),
     Ok(())
 }
 
-fn normalize_scope_hosts(target: &str, requested: &[String]) -> Result<Vec<String>, ApiError> {
+pub(super) fn normalize_scope_hosts(target: &str, requested: &[String]) -> Result<Vec<String>, ApiError> {
     let mut hosts = requested
         .iter()
         .map(|value| normalize_scope_host(value))
@@ -645,7 +710,7 @@ fn normalize_scope_host(value: &str) -> Result<String, ApiError> {
     Ok(trimmed)
 }
 
-fn ensure_target_in_scope(target: &str, scope_hosts: &[String]) -> Result<(), ApiError> {
+pub(super) fn ensure_target_in_scope(target: &str, scope_hosts: &[String]) -> Result<(), ApiError> {
     let host = Url::parse(target)
         .ok()
         .and_then(|url| url.host_str().map(|host| host.to_lowercase()))
@@ -667,7 +732,7 @@ fn scope_matches(host: &str, scope: &str) -> bool {
     host == scope
 }
 
-fn clean_text(value: &str) -> String {
+pub(super) fn clean_text(value: &str) -> String {
     value.trim().chars().take(500).collect()
 }
 
@@ -683,7 +748,7 @@ fn default_job_customer_name(target: &str, scope_hosts: &[String]) -> String {
         .unwrap_or_else(|| clean_text(target))
 }
 
-fn default_job_engagement_name() -> String {
+pub(super) fn default_job_engagement_name() -> String {
     "Web assessment".to_string()
 }
 
@@ -938,11 +1003,102 @@ fn title_case(value: &str) -> String {
     }
 }
 
-fn ensure_authorized(active_checks: bool, authorized: Option<bool>) -> Result<(), ApiError> {
+pub(super) fn ensure_authorized(active_checks: bool, authorized: Option<bool>) -> Result<(), ApiError> {
     if active_checks && authorized != Some(true) {
         return Err(ApiError::BadRequest(
             "activeChecks requires authorized=true for the target scope".to_string(),
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(engine: &str, body: serde_json::Value) -> ScanRequest {
+        let mut value = serde_json::json!({ "target": "https://example.com", "engine": engine });
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(body.as_object().unwrap().clone());
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn scan_profiles_resolve_to_their_documented_defaults() {
+        let standard = scan_profile_defaults(None).unwrap();
+        assert_eq!((standard.engine, standard.max_pages, standard.active_checks), (Some("rulescan"), Some(50), false));
+        let active = scan_profile_defaults(Some(" FULL ")).unwrap();
+        assert!(active.active_checks);
+        let zap = scan_profile_defaults(Some("deep")).unwrap();
+        assert_eq!(zap.engine, Some("zap"));
+        let custom = scan_profile_defaults(Some("custom")).unwrap();
+        assert_eq!((custom.engine, custom.max_pages), (None, None));
+        assert!(scan_profile_defaults(Some("turbo")).is_err());
+    }
+
+    #[test]
+    fn engines_are_normalized_and_unknown_ones_rejected() {
+        assert_eq!(normalize_engine(None).unwrap(), "rulescan");
+        assert_eq!(normalize_engine(Some(" NMAP ")).unwrap(), "nmap");
+        assert!(normalize_engine(Some("sqlmap")).is_err());
+    }
+
+    #[test]
+    fn active_checks_require_explicit_authorization() {
+        assert!(ensure_authorized(false, None).is_ok());
+        assert!(ensure_authorized(true, None).is_err());
+        assert!(ensure_authorized(true, Some(false)).is_err());
+        assert!(ensure_authorized(true, Some(true)).is_ok());
+    }
+
+    #[test]
+    fn non_chaos_engines_refuse_every_kind_of_auth_material() {
+        let headers = request("zap", serde_json::json!({ "customHeaders": { "Cookie": "s=1" } }));
+        assert!(ensure_engine_auth_support("zap", &headers).is_err());
+
+        let login = serde_json::json!({ "loginUrl": "/login", "username": "a", "password": "b" });
+        let primary = request("nmap", serde_json::json!({ "login": login }));
+        assert!(ensure_engine_auth_support("nmap", &primary).is_err());
+
+        let secondary_only = request("nikto", serde_json::json!({ "secondaryLogin": login }));
+        assert!(ensure_engine_auth_support("nikto", &secondary_only).is_err());
+
+        assert!(ensure_engine_auth_support("rulescan", &primary).is_ok());
+        assert!(ensure_engine_auth_support("zap", &request("zap", serde_json::json!({}))).is_ok());
+    }
+
+    #[test]
+    fn scope_hosts_default_to_the_target_and_are_normalized() {
+        assert_eq!(
+            normalize_scope_hosts("https://App.Example.com/path", &[]).unwrap(),
+            vec!["app.example.com"]
+        );
+        assert_eq!(
+            normalize_scope_hosts(
+                "https://example.com",
+                &[
+                    "https://API.example.com/".to_string(),
+                    "*.Example.com".to_string(),
+                    " ".to_string(),
+                    "api.example.com".to_string(),
+                ]
+            )
+            .unwrap(),
+            vec!["*.example.com", "api.example.com"]
+        );
+        assert!(normalize_scope_hosts("https://example.com", &["example.com/admin".to_string()]).is_err());
+    }
+
+    #[test]
+    fn targets_must_fall_inside_the_scope() {
+        let scope = vec!["*.example.com".to_string(), "partner.io".to_string()];
+        assert!(ensure_target_in_scope("https://example.com", &scope).is_ok());
+        assert!(ensure_target_in_scope("https://a.b.example.com/x", &scope).is_ok());
+        assert!(ensure_target_in_scope("https://partner.io", &scope).is_ok());
+        assert!(ensure_target_in_scope("https://evil-example.com", &scope).is_err());
+        assert!(ensure_target_in_scope("https://example.com.evil.io", &scope).is_err());
+        assert!(ensure_target_in_scope("https://api.partner.io", &scope).is_err());
+    }
 }

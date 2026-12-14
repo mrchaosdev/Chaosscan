@@ -1,8 +1,10 @@
+mod credential_profiles;
 mod handlers;
 mod internal_auth;
 mod oob;
 mod responses;
 mod state;
+mod targets;
 
 use axum::{
     extract::Request,
@@ -24,8 +26,13 @@ use handlers::{
     get_scan_markdown_report, health, import_external_findings, list_engagements, list_scans,
     metrics, run_scan_compat, update_finding_workflow,
 };
+use credential_profiles::{
+    create_credential_profile, delete_credential_profile, get_credential_profile,
+    list_credential_profiles, update_credential_profile, validate_credential_profile,
+};
 use internal_auth::require_internal_token;
 use oob::{oob_callback, oob_dtd, oob_hits};
+use targets::{create_target, delete_target, get_target, launch_target_scan, list_targets, update_target};
 
 const REQUEST_ID_HEADER: &str = "x-request-id";
 
@@ -57,6 +64,29 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/scans/{scan_id}/external-findings",
             post(import_external_findings),
+        )
+        .route(
+            "/api/targets",
+            get(list_targets).post(create_target),
+        )
+        .route(
+            "/api/targets/{target_id}",
+            get(get_target).patch(update_target).delete(delete_target),
+        )
+        .route("/api/targets/{target_id}/scans", post(launch_target_scan))
+        .route(
+            "/api/credential-profiles",
+            get(list_credential_profiles).post(create_credential_profile),
+        )
+        .route(
+            "/api/credential-profiles/{profile_id}",
+            get(get_credential_profile)
+                .patch(update_credential_profile)
+                .delete(delete_credential_profile),
+        )
+        .route(
+            "/api/credential-profiles/{profile_id}/validate",
+            post(validate_credential_profile),
         )
         .route("/api/internal/oob/hits", get(oob_hits))
         .route("/metrics", get(metrics))

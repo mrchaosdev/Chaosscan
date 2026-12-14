@@ -21,6 +21,9 @@ pub struct AppConfig {
     pub worker_engines: Vec<String>,
     pub stale_job_secs: i64,
     pub queued_job_stale_secs: i64,
+    pub worker_heartbeat_secs: u64,
+    pub worker_heartbeat_stale_secs: i64,
+    pub job_max_attempts: i32,
     /// How long finished scan runs keep their encrypted/plaintext credential
     /// columns before the worker nulls them out. `0` disables the purge
     /// (keep credentials forever) — not recommended once real client
@@ -121,6 +124,10 @@ impl AppConfig {
                 .collect(),
             stale_job_secs: env_i64("RULESCAN_STALE_JOB_SECS", 900),
             queued_job_stale_secs: env_i64("RULESCAN_QUEUED_JOB_STALE_SECS", 1800),
+            worker_heartbeat_secs: env_u64("RULESCAN_WORKER_HEARTBEAT_SECS", 15).max(1),
+            worker_heartbeat_stale_secs: env_i64("RULESCAN_WORKER_HEARTBEAT_STALE_SECS", 120)
+                .max(5),
+            job_max_attempts: env_i64("RULESCAN_JOB_MAX_ATTEMPTS", 3).clamp(1, 20) as i32,
             credential_retention_days: env_i64("RULESCAN_CREDENTIAL_RETENTION_DAYS", 90),
             credential_purge_interval_secs: env_u64("RULESCAN_CREDENTIAL_PURGE_INTERVAL_SECS", 3600),
             max_scan_secs: env_u64("RULESCAN_MAX_SCAN_SECS", 1800),

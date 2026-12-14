@@ -1,6 +1,6 @@
 # Chaos Roadmap
 
-> Last updated: 2026-07-09
+> Last updated: 2026-12-13
 
 This is the product roadmap. For deeper architecture details, see `UPGRADE_PLAN.md`.
 
@@ -43,7 +43,7 @@ Chaos is currently a working local-first web security assessment workbench:
 | P0 | Credential encryption | Authenticated scans store worker credentials server-side today. — **Done for storage, verified live** (AES-256-GCM via `RULESCAN_CREDENTIAL_KEY`, see `backend/src/crypto.rs`; confirmed via `scripts/smoke-test.sh` against a real `docker compose up` that ciphertext lands in `custom_headers_enc`/`login_config_enc`, plaintext columns stay empty, and the worker actually decrypts and uses the credentials). `credential_profiles` table, rotation, and retention policy still open. |
 | P0 | Redaction tests | Evidence is only valuable if it cannot leak secrets. — **Done for the current design**: `scanner/evidence.rs` response-header capture is an allowlist (not a blocklist), so Authorization/WWW-Authenticate/custom auth headers can't leak by construction, and request evidence never includes headers at all; regression tests now pin both invariants down. Still open if evidence ever grows to include request headers or a wider response-header set — re-audit at that point. |
 | P1 | Report V2 | Client-ready report needs scope, methodology, evidence appendix, and branding. |
-| P1 | Target CRUD | Analysts should manage targets once instead of typing URLs repeatedly. |
+| P1 | Target CRUD | Analysts should manage targets once instead of typing URLs repeatedly. — **Done 2026-12-13**: `targets` table (migration `006`), `/api/targets` CRUD + `POST /api/targets/{id}/scans`, `/targets` page. Verified live: target with an auth profile launched an authenticated scan that crawled the logged-in area. |
 | P1 | Finding fingerprint lifecycle | New/fixed/regressed findings across repeat scans. |
 | P1 | CI and smoke tests | Needed before serious releases. — CI now runs clippy (`-D warnings`) and `cargo test` in addition to check/lint/build; Docker smoke test still open. |
 | P2 | Browser crawler | Needed for SPA/JS-heavy apps. |
@@ -95,10 +95,10 @@ Exit criteria:
 
 Goal: make Chaos feel like a real assessment workspace.
 
-- Add target CRUD API.
-- Add target list/detail UI.
-- Add scope rules per target.
-- Add credential profile attachment per target/job.
+- ~~Add target CRUD API.~~ — done 2026-12-13
+- ~~Add target list/detail UI.~~ — done (`/targets`, filterable by job, linked from the job page)
+- ~~Add scope rules per target.~~ — done (per-target `scopeHosts`, validated with the same rules as a scan)
+- ~~Add credential profile attachment per target/job.~~ — done (target → profile; a profile can be bound to one job)
 - Add scan comparison:
   - new findings
   - fixed findings
@@ -114,8 +114,8 @@ Exit criteria:
 
 Goal: make authenticated testing reusable and safer.
 
-- Add encrypted credential profiles.
-- Add auth validation before scan starts.
+- ~~Add encrypted credential profiles.~~ — done 2026-12-13: `credential_profiles` (migration `006`), write-only secrets, AES-256-GCM, requires `RULESCAN_CREDENTIAL_KEY`. Rotation = replace credentials via `PATCH`.
+- ~~Add auth validation before scan starts.~~ — done as an explicit "Check" (`POST /api/credential-profiles/{id}/validate`) that signs in with the scanner's own scoped client and stores the result. Not yet run automatically before every scan.
 - Add session freshness checks.
 - Support common JSON login flows.
 - Add "auth check URL" and expected marker.
@@ -150,8 +150,8 @@ Goal: run Chaos reliably for multiple customers.
 - Add structured logs.
 - Add request id / scan id tracing.
 - Add `/metrics` endpoint.
-- Add worker heartbeat.
-- Add retry/backoff/dead-letter states.
+- ~~Add worker heartbeat.~~ — done 2026-12-13: per-job leases (`worker_id`, `heartbeat_at`, migration `005`).
+- ~~Add retry/backoff/dead-letter states.~~ — done: lost workers' jobs are requeued up to `RULESCAN_JOB_MAX_ATTEMPTS` then dead-lettered; DB errors back off instead of killing the worker; SIGTERM releases the job. Verified live by hard-killing a worker mid-scan and by stopping PostgreSQL under an idle worker.
 - Add retention settings for evidence, reports, audit logs.
 
 Exit criteria:

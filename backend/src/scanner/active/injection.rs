@@ -10,63 +10,8 @@ pub(super) async fn check_cmd_injection(
 ) -> Vec<ScanFinding> {
     let mut findings = Vec::new();
 
-    // Echo marker: unique string only present if command executes
-    let marker = "rs7ci9x";
-    let echo_payloads: &[(&str, &str)] = &[
-        // --- Unix shell metacharacters ---
-        (&format!(";echo {marker}"), "semicolon"),
-        (&format!("|echo {marker}"), "pipe"),
-        (&format!("||echo {marker}"), "or"),
-        (&format!("&&echo {marker}"), "and"),
-        (&format!("`echo {marker}`"), "backtick"),
-        (&format!("$(echo {marker})"), "subshell"),
-        (&format!("& echo {marker} &"), "bg-fork"),
-        (&format!("%0aecho%20{marker}"), "newline-encoded"),
-        (&format!("%0d%0aecho%20{marker}"), "crlf-encoded"),
-        (&format!("';echo {marker};'"), "single-quote-break"),
-        (&format!("\";echo {marker};\""), "double-quote-break"),
-        // --- Windows cmd.exe ---
-        (&format!("& echo {marker}"), "win-amp"),
-        (&format!("|echo {marker}"), "win-pipe"),
-        (&format!("&& echo {marker}"), "win-and"),
-        (&format!("\r\necho {marker}"), "win-crlf"),
-        // --- IFS / whitespace bypasses ---
-        (&format!(";${{IFS}}echo${{IFS}}{marker}"), "ifs-bypass"),
-        (
-            &format!(";{marker}=${{IFS}};echo${{IFS}}rs7ci9x"),
-            "ifs-var",
-        ),
-    ];
-    // id-output: check for `id` command output patterns
-    let id_payloads: &[(&str, &str)] = &[
-        (";id", "semicolon"),
-        ("|id", "pipe"),
-        ("&&id", "and"),
-        ("||id", "or"),
-        ("$(id)", "subshell"),
-        ("`id`", "backtick"),
-        (";whoami", "whoami-unix"),
-        ("& whoami", "whoami-win"),
-        ("%0aid", "newline-id"),
-    ];
-    let id_sigs: &[&str] = &[
-        "uid=0(",  // root
-        "uid=33(", // www-data (debian)
-        "uid=48(", // apache (rhel)
-        "uid=65534(",
-        "uid=99(", // nobody variants
-        "uid=1000(",
-        "uid=1001(",
-        "uid=1002(", // first regular users
-        "gid=",
-        "www-data",
-        "nobody",
-        "root",
-        // Windows whoami output
-        "nt authority\\system",
-        "nt authority\\network service",
-        "iis apppool\\",
-    ];
+    let echo_payloads = cmd_echo_payloads();
+    let id_payloads: &[&str] = &[";id", "|id", "&&id", "||id", "$(id)", "`id`", "\nid", "& whoami"];
 
     let cmd_param_names = [
         "cmd", "exec", "command", "ping", "host", "ip", "domain", "filename", "file", "path",
@@ -99,12 +44,13 @@ pub(super) async fn check_cmd_injection(
         };
         let baseline =
             String::from_utf8_lossy(&bl_bytes[..bl_bytes.len().min(max_body_bytes)]).to_lowercase();
-        if baseline.contains(marker) || id_sigs.iter().any(|s| baseline.contains(s)) {
+        if echo_payloads.iter().any(|(_, output)| baseline.contains(output))
+            || command_identity(&baseline).is_some()
+        {
             continue;
         }
 
-        // Echo marker probes
-        for (payload, _kind) in echo_payloads {
+        for (payload, output) in &echo_payloads {
             let probe_url = build_probe_url(url, orig_pairs, probe_key, payload);
             let Ok(resp) = client.get(probe_url.clone()).send().await else {
                 continue;
@@ -113,14 +59,13 @@ pub(super) async fn check_cmd_injection(
             let Ok(bytes) = resp.bytes().await else {
                 continue;
             };
-            let body = String::from_utf8_lossy(&bytes[..bytes.len().min(max_body_bytes)]);
-            if body.contains(marker) {
-                let idx = body.find(marker).unwrap_or(0);
+            let body = String::from_utf8_lossy(&bytes[..bytes.len().min(max_body_bytes)]).to_lowercase();
+            if let Some(idx) = body.find(output.as_str()) {
                 let start = idx.saturating_sub(30);
                 let end = (idx + 60).min(body.len());
                 findings.push(finding(
                     rule, &probe_url, Some(probe_key.clone()), "active probe",
-                    format!("OS command injection: payload '{payload}' -- echo marker appeared in response: ...{}...", sample(&body[start..end], 160)),
+                    format!("OS command injection: payload '{payload}' made the shell print '{output}', which only appears if the command ran: ...{}...", sample(&body[start..end], 160)),
                 ));
                 if let Some(f) = findings.last_mut() {
                     f.evidence_request = Some(format!("GET {probe_url}"));
@@ -130,8 +75,7 @@ pub(super) async fn check_cmd_injection(
             }
         }
 
-        // id / whoami output probes
-        for (payload, _kind) in id_payloads {
+        for payload in id_payloads {
             let probe_url = build_probe_url(url, orig_pairs, probe_key, payload);
             let Ok(resp) = client.get(probe_url.clone()).send().await else {
                 continue;
@@ -142,22 +86,17 @@ pub(super) async fn check_cmd_injection(
             };
             let body =
                 String::from_utf8_lossy(&bytes[..bytes.len().min(max_body_bytes)]).to_lowercase();
-            for sig in id_sigs {
-                if body.contains(sig) {
-                    let idx = body.find(sig).unwrap_or(0);
-                    let start = idx.saturating_sub(20);
-                    let end = (idx + 80).min(body.len());
-                    findings.push(finding(
-                        rule, &probe_url, Some(probe_key.clone()), "active probe",
-                        format!("OS command injection: id/whoami signature '{sig}' found with '{payload}': ...{}...", sample(&body[start..end], 160)),
-                    ));
-                    if let Some(f) = findings.last_mut() {
-                        f.evidence_request = Some(format!("GET {probe_url}"));
-                        f.evidence_response =
-                            Some(format!("HTTP {status}\n\n{}", sample(&body, 1000)));
-                    }
-                    break 'outer;
+            if let Some(identity) = command_identity(&body) {
+                findings.push(finding(
+                    rule, &probe_url, Some(probe_key.clone()), "active probe",
+                    format!("OS command injection: '{payload}' returned process identity output '{identity}'"),
+                ));
+                if let Some(f) = findings.last_mut() {
+                    f.evidence_request = Some(format!("GET {probe_url}"));
+                    f.evidence_response =
+                        Some(format!("HTTP {status}\n\n{}", sample(&body, 1000)));
                 }
+                break 'outer;
             }
         }
     }
@@ -204,6 +143,49 @@ pub(super) async fn check_cmd_injection(
     }
 
     findings
+}
+
+/// Each payload's expected output is produced by shell expansion, so it never
+/// occurs in the payload itself and a page that merely echoes input can't match.
+fn cmd_echo_payloads() -> Vec<(String, String)> {
+    let unix = "rs7ci$((6*7))x";
+    let windows = "rs7ci%OS%x";
+    [
+        format!(";echo {unix}"),
+        format!("|echo {unix}"),
+        format!("||echo {unix}"),
+        format!("&&echo {unix}"),
+        format!("`echo {unix}`"),
+        format!("$(echo {unix})"),
+        format!("\necho {unix}"),
+        format!("';echo {unix};'"),
+        format!("\";echo {unix};\""),
+        format!(";${{IFS}}echo${{IFS}}{unix}"),
+    ]
+    .into_iter()
+    .map(|payload| (payload, "rs7ci42x".to_string()))
+    .chain(
+        [format!("& echo {windows}"), format!("&& echo {windows}"), format!("\r\necho {windows}")]
+            .into_iter()
+            .map(|payload| (payload, "rs7ciwindows_ntx".to_string())),
+    )
+    .collect()
+}
+
+/// `id` output (`uid=33(www-data) gid=33(www-data)`) or a Windows service
+/// identity from `whoami`. `body` must be lowercase.
+fn command_identity(body: &str) -> Option<String> {
+    static UNIX_ID: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let unix_id = UNIX_ID.get_or_init(|| {
+        regex::Regex::new(r"uid=\d+\([a-z0-9_.-]+\) gid=\d+\([a-z0-9_.-]+\)").expect("valid regex")
+    });
+    if let Some(m) = unix_id.find(body) {
+        return Some(m.as_str().to_string());
+    }
+    ["nt authority\\system", "nt authority\\network service", "iis apppool\\"]
+        .into_iter()
+        .find(|sig| body.contains(sig))
+        .map(str::to_string)
 }
 
 // --- SSTI probe ---
@@ -1179,14 +1161,11 @@ pub(super) async fn check_prototype_pollution(
         ("constructor[prototype][rulescan_pp]", "pp_marker_value"),
         ("__proto__.rulescan_pp", "pp_marker_value"),
     ];
-    let marker = "pp_marker_value";
     let error_sigs: &[&str] = &[
         "typeerror",
         "cannot set property",
         "cannot read property",
         "object.prototype",
-        "__proto__",
-        "prototype pollution",
     ];
 
     let mut urls_to_probe: Vec<&Url> = vec![base_url];
@@ -1213,27 +1192,6 @@ pub(super) async fn check_prototype_pollution(
             let cap = bytes.len().min(max_body_bytes);
             let body = String::from_utf8_lossy(&bytes[..cap]);
             let body_lower = body.to_lowercase();
-
-            if body.contains(marker) {
-                findings.push(ScanFinding {
-                    oob_token: None,
-                    id: rule.id.clone(),
-                    title: rule.title.clone(),
-                    severity: rule.severity.clone(),
-                    confidence: "low".to_string(),
-                    url: probe.to_string(),
-                    parameter: Some((*pp_key).to_string()),
-                    location: "Response body".to_string(),
-                    evidence: format!(
-                        "Prototype pollution marker reflected: '{pp_key}={pp_val}' appeared in response."
-                    ),
-                    remediation: rule.remediation.clone(),
-                    references: rule.references.clone(),
-                    evidence_request: Some(format_probe_request("GET", &probe, None)),
-                    evidence_response: Some(format_probe_response(status, &headers, &body, 2000)),
-                });
-                return findings;
-            }
 
             let key = url.to_string();
             if !baseline_cache.contains_key(&key) {
@@ -1285,4 +1243,29 @@ pub(super) async fn check_prototype_pollution(
     }
 
     findings
+}
+
+#[cfg(test)]
+mod cmd_injection_tests {
+    use super::*;
+
+    #[test]
+    fn an_echoed_payload_never_contains_its_proof() {
+        for (payload, output) in cmd_echo_payloads() {
+            let reflected = format!("<p>no file called {}</p>", payload.to_lowercase());
+            assert!(!reflected.contains(&output), "{payload} would prove itself by reflection");
+        }
+    }
+
+    #[test]
+    fn identity_requires_real_id_output() {
+        assert_eq!(
+            command_identity("uid=33(www-data) gid=33(www-data) groups=33(www-data)").as_deref(),
+            Some("uid=33(www-data) gid=33(www-data)")
+        );
+        assert_eq!(command_identity("nt authority\\system").as_deref(), Some("nt authority\\system"));
+        for page in ["the root of the site", "nobody home", "www-data docs", "gid=1 in config", "|id"] {
+            assert_eq!(command_identity(page), None, "{page}");
+        }
+    }
 }

@@ -32,7 +32,10 @@ The goal is not to clone Acunetix one-to-one. The goal is a practical analyst wo
 - Customer-facing assessment standards: predefined testing standards, scan preflight gates, standard checklist decisions, and report-ready process evidence. See `frontend/ASSESSMENT_STANDARDS.md`.
 - ISO 27001 Evidence Pack standard: creates technical vulnerability and application security evidence mapped to relevant ISO/IEC 27001:2022 Annex A control areas.
 - Nmap and Nikto engines: launched directly from the scan button (`engine: "nmap"` / `"nikto"`), run as subprocesses inside the worker, and produce stored findings the same as the Chaos/ZAP engines — no manual report upload needed for these two.
-- External report import and compatibility catalog: imports structured reports from Nessus, OpenVAS/Greenbone, and Burp Suite (plus Nmap/Nikto for reports run outside Chaos) into stored findings plus source metadata. See `frontend/EXTERNAL_TOOL_EVIDENCE.md`.
+- External report import: the UI panel was removed on 2026-07-10 (nobody on the team uploads third-party reports). The backend endpoint `POST /api/scans/{scan_id}/external-findings` still exists and older imported evidence still renders in reports. See `frontend/EXTERNAL_TOOL_EVIDENCE.md`.
+- **Targets** (`/targets`): save a website/API inside a job once, with its engine, page budget, scope and auth profile, then rescan it in one click. Each target shows its last scan. Active scans still ask for authorization on every launch; that confirmation is never stored.
+- **Auth profiles** (`/profiles`): reusable, named credential bundles (auth headers, a login flow, an optional second account for cross-account IDOR checks), AES-256-GCM encrypted and write-only (the API never returns a header value or password). "Check" signs in against a URL with the same scoped client and login flow a scan uses and records whether it worked. A profile can be bound to one job so it can't be used against another customer's site. Pick one on the scan form or attach it to a target.
+- Reliable job queue: each running job is leased to one worker, which renews a heartbeat. If a worker dies (crash, OOM, `kill -9`), another worker requeues the job after `RULESCAN_WORKER_HEARTBEAT_STALE_SECS` and retries it up to `RULESCAN_JOB_MAX_ATTEMPTS` times before failing it as dead-lettered. On SIGTERM a worker hands its job straight back to the queue. A database outage makes workers back off and retry instead of exiting.
 - Authenticated scans in the Chaos/rulescan engine via:
   - custom headers (`Cookie`, `Authorization`, API keys)
   - login flow automation with same-origin login URL, hidden field capture, cookies, success/failure checks
@@ -45,8 +48,9 @@ The goal is not to clone Acunetix one-to-one. The goal is a practical analyst wo
 - Auth material is needed by the worker. `custom_headers` and `login_config` are not returned in public API responses, and are AES-256-GCM encrypted at rest when `RULESCAN_CREDENTIAL_KEY` is set (see `RULESCAN_CREDENTIAL_RETENTION_DAYS` below for automatic purge after a scan closes out).
 - ZAP does not yet apply RuleScan `customHeaders` or `login` config. Use the Chaos/rulescan engine for authenticated scans.
 - Browser-assisted discovery is best-effort and optional. It requires Node.js plus Playwright/Chromium on the backend or worker host; without that, Deep DAST falls back to the HTTP crawler and JS route mining.
-- `scanner.rs` is still a large monolith. Refactor into crawler/scope/http/evidence/check modules before adding many more rule families.
-- Target safety blocks private/loopback/link-local/multicast targets unless `RULESCAN_ALLOW_PRIVATE_TARGETS=true`, but the next hardening step is a central scope policy used by every crawl, redirect, login, and active probe request.
+- Target safety blocks private/loopback/link-local/multicast targets unless `RULESCAN_ALLOW_PRIVATE_TARGETS=true`. Every outbound scan request (crawl, redirects, login, active probes, auth-profile checks) goes through one `ScopePolicy` (`backend/src/scanner/scope.rs`), including a DNS resolver that refuses hosts resolving to blocked addresses.
+- Auth profiles require `RULESCAN_CREDENTIAL_KEY`: unlike per-scan credentials, which are purged after the retention window, a profile is kept until deleted, so it is never stored in plaintext. Changing or losing the key makes existing profiles undecryptable (scans using them fail with a clear error); re-enter them.
+- Only lost workers are retried. A scan that errors, times out, fails to log in, or is canceled is final.
 
 ## Windows Setup
 
@@ -202,6 +206,42 @@ $body = @{
 $job = Invoke-RestMethod http://localhost:5177/api/scan-jobs -Method Post -ContentType 'application/json' -Body $body
 ```
 
+Save credentials once as an auth profile, check them, and scan with them (needs `RULESCAN_CREDENTIAL_KEY`):
+
+```powershell
+$profileBody = @{
+  name = 'Staging admin'
+  credentials = @{
+    login = @{ loginUrl = '/login'; username = 'analyst@example.com'; password = 'replace-me'; successUrl = '/account' }
+  }
+} | ConvertTo-Json -Depth 6
+$profile = Invoke-RestMethod http://localhost:5177/api/credential-profiles -Method Post -ContentType 'application/json' -Body $profileBody
+
+# Signs in for real and records the result on the profile.
+Invoke-RestMethod "http://localhost:5177/api/credential-profiles/$($profile.id)/validate" -Method Post -ContentType 'application/json' -Body (@{ target = 'https://example.com' } | ConvertTo-Json)
+
+# Any scan request can use it instead of inline customHeaders/login.
+$body = @{ target = 'https://example.com'; profile = 'standard'; credentialProfileId = $profile.id } | ConvertTo-Json
+Invoke-RestMethod http://localhost:5177/api/scan-jobs -Method Post -ContentType 'application/json' -Body $body
+```
+
+Save a target and rescan it with its stored settings:
+
+```powershell
+$targetBody = @{
+  baseUrl = 'https://example.com'
+  customerName = 'Example Corp'      # or engagementId = '<existing job id>'
+  maxPages = 50
+  credentialProfileId = $profile.id
+} | ConvertTo-Json
+$target = Invoke-RestMethod http://localhost:5177/api/targets -Method Post -ContentType 'application/json' -Body $targetBody
+
+# authorized = $true is required (per launch) when the target has activeChecks or a ZAP/Nmap/Nikto engine.
+Invoke-RestMethod "http://localhost:5177/api/targets/$($target.id)/scans" -Method Post -ContentType 'application/json' -Body '{}'
+```
+
+Targets and profiles also support `GET`/`PATCH`/`DELETE` on `/api/targets/{id}` and `/api/credential-profiles/{id}`; `GET /api/targets?engagementId=...` filters by job.
+
 List scans and jobs:
 
 ```powershell
@@ -239,7 +279,8 @@ Explicit `maxPages`, `activeChecks`, and `engine` values override profile defaul
 - `RULESCAN_CORS_ORIGINS`: comma-separated browser origins allowed to call the Rust API directly.
 - `RULESCAN_ALLOW_PRIVATE_TARGETS`: keep `false` for public deployments; set `true` only for isolated internal labs.
 - `RULESCAN_MAX_PAGES_CAP`, `RULESCAN_TIMEOUT_SECS`, `RULESCAN_MAX_BODY_BYTES`: scan guardrails.
-- `RULESCAN_MAX_SCAN_SECS`, `RULESCAN_ACTIVE_RULE_TIMEOUT_SECS`, `RULESCAN_STALE_JOB_SECS`, `RULESCAN_QUEUED_JOB_STALE_SECS`: job duration and stale-job guardrails.
+- `RULESCAN_MAX_SCAN_SECS`, `RULESCAN_ACTIVE_RULE_TIMEOUT_SECS`, `RULESCAN_QUEUED_JOB_STALE_SECS`: job duration guardrails. `RULESCAN_STALE_JOB_SECS` only applies to jobs claimed by a worker build older than the lease system (no heartbeat).
+- `RULESCAN_WORKER_HEARTBEAT_SECS` (default `15`), `RULESCAN_WORKER_HEARTBEAT_STALE_SECS` (default `120`), `RULESCAN_JOB_MAX_ATTEMPTS` (default `3`): worker leases. A running job whose heartbeat is older than the stale window is requeued, up to the attempt limit, then failed as dead-lettered. Keep the stale window several heartbeats long; `1` attempt disables retries.
 - `RULESCAN_BROWSER_DISCOVERY`: enables best-effort Playwright discovery for deep Chaos scans. Defaults to `true` for local processes and `false` in `compose.yaml` unless explicitly enabled.
 - `RULESCAN_BROWSER_DISCOVERY_COMMAND`, `RULESCAN_BROWSER_DISCOVERY_SCRIPT`: command and script used for browser discovery. Defaults to `node` and `scripts/browser-discover.mjs`.
 - `RULESCAN_BROWSER_DISCOVERY_TIMEOUT_SECS`, `RULESCAN_BROWSER_DISCOVERY_MAX_PAGES`, `RULESCAN_BROWSER_DISCOVERY_MAX_URLS`, `RULESCAN_BROWSER_DISCOVERY_MIN_SCAN_PAGES`: browser discovery guardrails.
@@ -287,6 +328,8 @@ Keep `zap-worker` at one replica per ZAP daemon. ZAP session state is shared ins
 ```powershell
 cargo check --manifest-path backend/Cargo.toml
 cargo check --manifest-path worker/Cargo.toml
+cargo test --manifest-path backend/Cargo.toml
+cargo test --manifest-path worker/Cargo.toml
 Push-Location frontend
 npx tsc --noEmit
 npm run build
@@ -297,6 +340,14 @@ Optional:
 
 ```powershell
 npm --prefix frontend run lint
+```
+
+`backend/tests/db_integration.rs` exercises the SQL behind job leases, lost-worker recovery, credential profiles and targets against a real PostgreSQL. It skips itself unless `TEST_DATABASE_URL` points at a database it may write to (CI provides one):
+
+```powershell
+docker run --rm -d --name chaos-test-pg -p 55432:5432 -e POSTGRES_PASSWORD=test -e POSTGRES_DB=chaos_test postgres:16-alpine
+$env:TEST_DATABASE_URL = 'postgres://postgres:test@localhost:55432/chaos_test'
+cargo test --manifest-path backend/Cargo.toml --test db_integration
 ```
 
 ## Upgrade Docs

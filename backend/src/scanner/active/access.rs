@@ -47,14 +47,18 @@ pub(super) async fn check_rate_limiting(
         }
     }
 
-    'targets: for target in &targets {
-        // Quick existence check -- skip 404
-        let Ok(init) = client.get(target.clone()).send().await else {
+    'targets: for page in &targets {
+        let Ok(init) = client.get(page.clone()).send().await else {
             continue;
         };
-        if init.status().as_u16() == 404 {
+        if !init.status().is_success() {
             continue;
         }
+        let html = response_text(init, 200_000).await;
+        let Some(target) = login_form_action(page, &html) else {
+            continue;
+        };
+        let target = &target;
 
         const REQUEST_COUNT: u32 = 12;
         let mut throttled = false;
@@ -99,7 +103,7 @@ pub(super) async fn check_rate_limiting(
                 None,
                 "active probe",
                 format!(
-                    "No rate limiting after {REQUEST_COUNT} rapid POST requests -- \
+                    "The login form on {page} accepted {REQUEST_COUNT} rapid wrong-password POSTs to {target} with no 429 and no rate-limit headers -- \
 brute-force attacks on this endpoint may be feasible"
                 ),
             );
@@ -124,257 +128,144 @@ brute-force attacks on this endpoint may be feasible"
     findings
 }
 
-// --- OS Command injection probe ---
+/// The action URL of the form on `page` that holds a password field, when
+/// there is one. Only a real login form is worth brute-force testing; a page
+/// that merely answers 200 at a guessed path is not one.
+fn login_form_action(page: &Url, html: &str) -> Option<Url> {
+    let lower = html.to_lowercase();
+    let password_at = ["type=\"password\"", "type='password'", "type=password"]
+        .iter()
+        .filter_map(|needle| lower.find(needle))
+        .min()?;
+    let form_at = lower[..password_at].rfind("<form")?;
+    let form_tag = &html[form_at..form_at + lower[form_at..].find('>')?];
+    let action = form_tag
+        .to_lowercase()
+        .find("action=")
+        .map(|i| &form_tag[i + 7..])
+        .map(|rest| {
+            let quote = rest.chars().next().filter(|c| *c == '"' || *c == '\'');
+            match quote {
+                Some(q) => rest[1..].split(q).next().unwrap_or(""),
+                None => rest.split(|c: char| c.is_whitespace() || c == '>').next().unwrap_or(""),
+            }
+        })
+        .unwrap_or("");
+    let url = if action.is_empty() { page.clone() } else { page.join(action).ok()? };
+    same_origin(&url, page).then_some(url)
+}
+
+// --- IDOR probe ---
 
 pub(super) async fn check_idor(
     client: &Client,
+    anonymous_client: Option<&Client>,
     crawled_urls: &[Url],
     rule: &Rule,
     max_body_bytes: usize,
-    has_auth_context: bool,
 ) -> Vec<ScanFinding> {
-    let mut findings = Vec::new();
-    // Without an authenticated session, a "different object at id+1/-1" response
-    // is just as consistent with ordinary public sequential-ID content (blog
-    // posts, product pages) as with a real authorization bypass, so downgrade
-    // confidence and say so explicitly rather than reporting it as confirmed.
-    let idor_confidence = if has_auth_context { None } else { Some("low") };
-    let auth_caveat = if has_auth_context {
-        ""
-    } else {
-        " (no authenticated session was used for this scan, so this may simply be public sequential-ID content rather than an authorization bypass — verify manually)"
+    let Some(anonymous_client) = anonymous_client else {
+        return Vec::new();
     };
-
-    // Param names that are likely to be object identifiers
     let id_params = [
-        "id",
-        "user_id",
-        "account_id",
-        "customer_id",
-        "order_id",
-        "product_id",
-        "item_id",
-        "post_id",
-        "doc_id",
-        "record_id",
-        "uid",
-        "pid",
-        "oid",
-        "aid",
-        "userid",
-        "fileid",
+        "id", "user_id", "account_id", "customer_id", "order_id", "product_id", "item_id",
+        "post_id", "doc_id", "record_id", "uid", "pid", "oid", "aid", "userid", "fileid",
         "message_id",
     ];
-
-    // Cap total probes to avoid scan bloat
-    let mut probes_done = 0usize;
     const MAX_PROBES: usize = 30;
+    let mut probes_done = 0usize;
 
-    'urls: for url in crawled_urls {
-        if probes_done >= MAX_PROBES {
-            break;
-        }
-
-        // --- Path-segment IDOR (/users/123, /orders/456/items) ---
-        let path = url.path().to_string();
-        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-
-        'segs: for (seg_idx, seg) in segs.iter().enumerate() {
-            let Ok(orig_id) = seg.parse::<u64>() else {
+    for url in crawled_urls {
+        for (label, neighbor) in idor_neighbors(url, &id_params) {
+            if probes_done >= MAX_PROBES {
+                return Vec::new();
+            }
+            probes_done += 1;
+            let Some(own) = fetch_ok_body(client, url, max_body_bytes).await else {
+                break;
+            };
+            let Some(other) = fetch_ok_body(client, &neighbor, max_body_bytes).await else {
                 continue;
             };
-            // Skip 0 and suspiciously large numbers (timestamps / hashes in decimal)
-            if orig_id == 0 || orig_id > 10_000_000 {
+            if !body_differs_meaningfully(&own, &other) {
                 continue;
             }
-
-            // Fetch original response first
-            let Ok(orig_resp) = client.get(url.clone()).send().await else {
-                continue;
+            let anonymous = anonymous_client.get(neighbor.clone()).send().await;
+            let anonymous_status = anonymous.as_ref().map(|r| r.status().as_u16()).unwrap_or(0);
+            let anonymous_body = match anonymous {
+                Ok(resp) if resp.status().is_success() => resp.text().await.unwrap_or_default(),
+                _ => String::new(),
             };
-            if orig_resp.status().as_u16() != 200 {
-                break 'segs; // if original is not 200, skip this URL
-            }
-            let Ok(orig_bytes) = orig_resp.bytes().await else {
-                continue;
-            };
-            let orig_body =
-                String::from_utf8_lossy(&orig_bytes[..orig_bytes.len().min(max_body_bytes)])
-                    .to_string();
-            if orig_body.len() < 100 {
-                break 'segs; // too small to be meaningful data
-            }
-
-            for candidate_id in [orig_id + 1, orig_id.saturating_sub(1)] {
-                if candidate_id == 0 || probes_done >= MAX_PROBES {
-                    continue;
-                }
-                probes_done += 1;
-
-                let new_path = segs
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| {
-                        if i == seg_idx {
-                            candidate_id.to_string()
-                        } else {
-                            (*s).to_string()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("/");
-                let mut probe_url = url.clone();
-                probe_url.set_path(&format!("/{new_path}"));
-
-                let Ok(resp) = client.get(probe_url.clone()).send().await else {
-                    continue;
-                };
-                if resp.status().as_u16() != 200 {
-                    continue; // 403/404 = access control working
-                }
-                let Ok(bytes) = resp.bytes().await else {
-                    continue;
-                };
-                let probe_body =
-                    String::from_utf8_lossy(&bytes[..bytes.len().min(max_body_bytes)]).to_string();
-
-                if body_differs_meaningfully(&orig_body, &probe_body) {
-                    let mut idor_finding = finding(
-                        rule,
-                        &probe_url,
-                        Some(format!("path ID {orig_id} -> {candidate_id}")),
-                        "active probe",
-                        format!(
-                            "IDOR: /{} returned 200 with distinct content (orig {}B, probe {}B) - different object may be accessible without authorization{}",
-                            new_path,
-                            orig_body.len(),
-                            probe_body.len(),
-                            auth_caveat
-                        ),
-                    );
-                    if let Some(conf) = idor_confidence {
-                        idor_finding.confidence = conf.to_string();
-                    }
-                    idor_finding.evidence_request = Some(format!(
-                        "Original: GET /{}\nProbe: GET {probe_url}",
-                        segs.join("/")
-                    ));
-                    idor_finding.evidence_response = Some(format!(
-                        "Original -> 200, {}B\nProbe -> 200, {}B\n\n{}",
-                        orig_body.len(),
-                        probe_body.len(),
-                        sample(&probe_body, 2000)
-                    ));
-                    findings.push(idor_finding);
-                    break 'urls;
-                }
-            }
-
-            break 'segs; // test only the first numeric segment per URL
-        }
-
-        if probes_done >= MAX_PROBES || !findings.is_empty() {
-            break;
-        }
-
-        // --- Query-param IDOR (?id=123, ?order_id=456) ---
-        let pairs: Vec<(String, String)> = url
-            .query_pairs()
-            .map(|(k, v)| (k.into_owned(), v.into_owned()))
-            .collect();
-
-        'params: for (key, val) in &pairs {
-            let k_lower = key.to_lowercase();
-            if !id_params
-                .iter()
-                .any(|p| k_lower == *p || k_lower.ends_with(&format!("_{p}")))
-            {
+            if anonymous_status == 200 && !body_differs_meaningfully(&other, &anonymous_body) {
                 continue;
             }
-            let Ok(orig_id) = val.parse::<u64>() else {
-                continue;
-            };
-            if orig_id == 0 || orig_id > 10_000_000 {
-                continue;
-            }
-
-            let Ok(orig_resp) = client.get(url.clone()).send().await else {
-                continue;
-            };
-            if orig_resp.status().as_u16() != 200 {
-                break 'params;
-            }
-            let Ok(orig_bytes) = orig_resp.bytes().await else {
-                continue;
-            };
-            let orig_body =
-                String::from_utf8_lossy(&orig_bytes[..orig_bytes.len().min(max_body_bytes)])
-                    .to_string();
-            if orig_body.len() < 100 {
-                break 'params;
-            }
-
-            for candidate_id in [orig_id + 1, orig_id.saturating_sub(1)] {
-                if candidate_id == 0 || probes_done >= MAX_PROBES {
-                    continue;
-                }
-                probes_done += 1;
-
-                let candidate_str = candidate_id.to_string();
-                let probe_url = build_probe_url(url, &pairs, key, &candidate_str);
-
-                let Ok(resp) = client.get(probe_url.clone()).send().await else {
-                    continue;
-                };
-                if resp.status().as_u16() != 200 {
-                    continue;
-                }
-                let Ok(bytes) = resp.bytes().await else {
-                    continue;
-                };
-                let probe_body =
-                    String::from_utf8_lossy(&bytes[..bytes.len().min(max_body_bytes)]).to_string();
-
-                if body_differs_meaningfully(&orig_body, &probe_body) {
-                    let mut idor_finding = finding(
-                        rule,
-                        &probe_url,
-                        Some(format!("{key}={val} -> {key}={candidate_id}")),
-                        "active probe",
-                        format!(
-                            "IDOR: {key}={candidate_id} returned 200 with distinct content (orig {}B, probe {}B) - different object accessible without authorization{}",
-                            orig_body.len(),
-                            probe_body.len(),
-                            auth_caveat
-                        ),
-                    );
-                    if let Some(conf) = idor_confidence {
-                        idor_finding.confidence = conf.to_string();
-                    }
-                    idor_finding.evidence_request =
-                        Some(format!("Original: GET {url}\nProbe: GET {probe_url}"));
-                    idor_finding.evidence_response = Some(format!(
-                        "Original -> 200, {}B\nProbe -> 200, {}B\n\n{}",
-                        orig_body.len(),
-                        probe_body.len(),
-                        sample(&probe_body, 2000)
-                    ));
-                    findings.push(idor_finding);
-                    break 'urls;
-                }
-            }
-
-            break 'params; // test only first matching param per URL
+            let mut idor = finding(
+                rule,
+                &neighbor,
+                Some(label.clone()),
+                "active probe",
+                format!(
+                    "IDOR: {label}. Without a session this object is refused (HTTP {anonymous_status}), but the scan's session reads it (HTTP 200, {}B) next to its own object at {url}. Confirm the object belongs to another user; the cross-account check proves it with a second account.",
+                    other.len()
+                ),
+            );
+            idor.confidence = "medium".to_string();
+            idor.evidence_request = Some(format!(
+                "Own object: GET {url} (session)\nNeighbor: GET {neighbor} (session)\nNeighbor: GET {neighbor} (no session)"
+            ));
+            idor.evidence_response = Some(format!(
+                "Own -> 200, {}B\nNeighbor with session -> 200, {}B\nNeighbor without session -> {anonymous_status}\n\n{}",
+                own.len(),
+                other.len(),
+                sample(&other, 2000)
+            ));
+            return vec![idor];
         }
     }
+    Vec::new()
+}
 
-    findings
+/// The URLs one id away from each numeric id in `url`: its first numeric path
+/// segment and its id-like query parameters.
+fn idor_neighbors(url: &Url, id_params: &[&str]) -> Vec<(String, Url)> {
+    let plausible = |id: u64| id > 0 && id <= 10_000_000;
+    let mut out = Vec::new();
+    let segs: Vec<&str> = url.path().split('/').filter(|s| !s.is_empty()).collect();
+    if let Some((idx, id)) = segs.iter().enumerate().find_map(|(i, s)| s.parse::<u64>().ok().filter(|id| plausible(*id)).map(|id| (i, id))) {
+        for candidate in [id + 1, id - 1].into_iter().filter(|c| *c > 0) {
+            let path = segs.iter().enumerate().map(|(i, s)| if i == idx { candidate.to_string() } else { (*s).to_string() }).collect::<Vec<_>>().join("/");
+            let mut probe = url.clone();
+            probe.set_path(&format!("/{path}"));
+            out.push((format!("path id {id} -> {candidate}"), probe));
+        }
+    }
+    let pairs: Vec<(String, String)> = url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    if let Some((key, id)) = pairs.iter().find_map(|(k, v)| {
+        let k_lower = k.to_lowercase();
+        let id_like = id_params.iter().any(|p| k_lower == *p || k_lower.ends_with(&format!("_{p}")));
+        v.parse::<u64>().ok().filter(|id| id_like && plausible(*id)).map(|id| (k.clone(), id))
+    }) {
+        for candidate in [id + 1, id - 1].into_iter().filter(|c| *c > 0) {
+            out.push((format!("{key}={id} -> {key}={candidate}"), build_probe_url(url, &pairs, &key, &candidate.to_string())));
+        }
+    }
+    out
+}
+
+async fn fetch_ok_body(client: &Client, url: &Url, max_body_bytes: usize) -> Option<String> {
+    let resp = client.get(url.clone()).send().await.ok()?;
+    if resp.status().as_u16() != 200 {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    let body = String::from_utf8_lossy(&bytes[..bytes.len().min(max_body_bytes)]).to_string();
+    (!body.trim().is_empty()).then_some(body)
 }
 
 /// Returns true when two response bodies look like genuinely different resources
 /// (not the same error/fallback page with trivially different content).
 fn body_differs_meaningfully(a: &str, b: &str) -> bool {
-    if a == b || b.len() < 100 {
+    if a == b || b.trim().len() < 2 {
         return false;
     }
     let la = a.len();
@@ -820,6 +711,7 @@ pub(super) async fn check_mass_assignment(
     let payload_str = priv_payload.to_string();
 
     for endpoint in &endpoints {
+        let before = privileged_markers(&get_text(client, endpoint, max_body_bytes).await);
         for method in &[Method::PUT, Method::PATCH, Method::POST] {
             let Ok(resp) = client
                 .request(method.clone(), endpoint.as_str())
@@ -840,88 +732,32 @@ pub(super) async fn check_mass_assignment(
             let body = resp.text().await.unwrap_or_default();
             let cap = body.len().min(max_body_bytes);
             let body_str = &body[..cap];
-            let body_lower = body_str.to_lowercase();
 
-            // Marker reflected -> server accepted our injected fields, but an
-            // echo alone does not prove persistence (some APIs echo the request
-            // body back as confirmation without applying extra fields), so
-            // confirm with a follow-up GET before treating this as high confidence.
-            if body_str.contains(marker) {
-                let mut confirmed_persisted = false;
-                if let Ok(follow_resp) = client.get(endpoint.as_str()).send().await {
-                    if let Ok(follow_bytes) = follow_resp.bytes().await {
-                        let follow_body = String::from_utf8_lossy(
-                            &follow_bytes[..follow_bytes.len().min(max_body_bytes)],
-                        )
-                        .to_lowercase();
-                        confirmed_persisted = follow_body.contains("\"role\":\"admin\"")
-                            || follow_body.contains("\"isadmin\":true")
-                            || follow_body.contains("\"is_admin\":true")
-                            || follow_body.contains("\"admin\":true");
-                    }
+            if (200..300).contains(&status) {
+                let after = privileged_markers(&get_text(client, endpoint, max_body_bytes).await);
+                let gained: Vec<&str> = after.iter().filter(|m| !before.contains(m)).copied().collect();
+                if !gained.is_empty() {
+                    findings.push(ScanFinding {
+                        oob_token: None,
+                        id: rule.id.clone(),
+                        title: rule.title.clone(),
+                        severity: rule.severity.clone(),
+                        confidence: "high".to_string(),
+                        url: endpoint.clone(),
+                        parameter: Some(format!("{method} role,isAdmin,admin")),
+                        location: "JSON request body".to_string(),
+                        evidence: format!(
+                            "Mass assignment: before the {method}, GET {endpoint} showed none of {}; after sending privilege fields it shows {} -- the server stored client-supplied privilege fields.",
+                            gained.join(", "),
+                            gained.join(", ")
+                        ),
+                        remediation: rule.remediation.clone(),
+                        references: rule.references.clone(),
+                        evidence_request: Some(format!("GET {endpoint}\n\n{method} {endpoint}\n\n{payload_str}\n\nGET {endpoint}")),
+                        evidence_response: Some(format!("{method} -> HTTP {status}\n\n{}", sample(body_str, 2000))),
+                    });
+                    return findings;
                 }
-                let (confidence, evidence) = if confirmed_persisted {
-                    (
-                        "high",
-                        format!(
-                            "Mass assignment: marker field 'role_check={marker}' reflected in response and admin role confirmed persisted via follow-up GET (HTTP {status})"
-                        ),
-                    )
-                } else {
-                    (
-                        "medium",
-                        format!(
-                            "Mass assignment: marker field 'role_check={marker}' echoed back in response (HTTP {status}), but a follow-up GET did not confirm the privilege fields were actually persisted - verify manually before treating as confirmed"
-                        ),
-                    )
-                };
-                findings.push(ScanFinding {
-                    oob_token: None,
-                    id: rule.id.clone(),
-                    title: rule.title.clone(),
-                    severity: rule.severity.clone(),
-                    confidence: confidence.to_string(),
-                    url: endpoint.clone(),
-                    parameter: Some(format!("{method} /role,isAdmin,admin")),
-                    location: "JSON request body".to_string(),
-                    evidence,
-                    remediation: rule.remediation.clone(),
-                    references: rule.references.clone(),
-                    evidence_request: Some(format!("{method} {endpoint}\n\n{payload_str}")),
-                    evidence_response: Some(format!("HTTP {status}\n\n{}", sample(body_str, 2000))),
-                });
-                return findings;
-            }
-
-            // Admin role reflected back in 200 response
-            if status == 200
-                && (body_lower.contains("\"role\":\"admin\"")
-                    || body_lower.contains("\"isadmin\":true")
-                    || body_lower.contains("\"is_admin\":true")
-                    || body_lower.contains("\"admin\":true"))
-            {
-                findings.push(ScanFinding {
-                    oob_token: None,
-                    id: rule.id.clone(),
-                    title: rule.title.clone(),
-                    severity: rule.severity.clone(),
-                    confidence: "medium".to_string(),
-                    url: endpoint.clone(),
-                    parameter: Some(format!("{method} /role,isAdmin")),
-                    location: "JSON response body".to_string(),
-                    evidence: format!(
-                        "Possible mass assignment: {method} with admin role fields -- HTTP {status}, response contains privileged role indicator: {}",
-                        sample(body_str, 150)
-                    ),
-                    remediation: rule.remediation.clone(),
-                    references: rule.references.clone(),
-                    evidence_request: Some(format!("{method} {endpoint}\n\n{payload_str}")),
-                    evidence_response: Some(format!(
-                        "HTTP {status}\n\n{}",
-                        sample(body_str, 2000)
-                    )),
-                });
-                return findings;
             }
 
             // Status escalation: previously 403, now 200 with role payload
@@ -967,6 +803,25 @@ pub(super) async fn check_mass_assignment(
     }
 
     findings
+}
+
+async fn get_text(client: &Client, url: &str, max_body_bytes: usize) -> String {
+    let Ok(resp) = client.get(url).send().await else {
+        return String::new();
+    };
+    let Ok(bytes) = resp.bytes().await else {
+        return String::new();
+    };
+    String::from_utf8_lossy(&bytes[..bytes.len().min(max_body_bytes)]).to_string()
+}
+
+/// Privilege flags present in a JSON body, ignoring whitespace and case.
+fn privileged_markers(body: &str) -> Vec<&'static str> {
+    let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
+    ["\"role\":\"admin\"", "\"isadmin\":true", "\"is_admin\":true", "\"admin\":true"]
+        .into_iter()
+        .filter(|m| compact.contains(m))
+        .collect()
 }
 
 /// Tests horizontal privilege escalation directly, rather than heuristically:
@@ -1159,5 +1014,41 @@ mod cross_account_tests {
         assert!(!looks_like_access_denied(
             "<h1>Order #482</h1><p>Shipped to 123 Main St</p>"
         ));
+    }
+}
+
+#[cfg(test)]
+mod login_form_tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_action_of_the_password_form() {
+        let page = Url::parse("http://shop.test/signin").unwrap();
+        let html = r#"<form action="/search"><input name="q"></form>
+<form method="post" action="/session"><input name="user"><input type="password" name="pw"></form>"#;
+        assert_eq!(login_form_action(&page, html), Some(Url::parse("http://shop.test/session").unwrap()));
+    }
+
+    #[test]
+    fn a_page_without_a_password_field_is_not_a_login_form() {
+        let page = Url::parse("http://shop.test/login").unwrap();
+        assert_eq!(login_form_action(&page, "<h1>Page not found</h1><form action=\"/search\"><input name=\"q\"></form>"), None);
+    }
+
+    #[test]
+    fn a_form_without_action_posts_to_its_page() {
+        let page = Url::parse("http://shop.test/login").unwrap();
+        assert_eq!(login_form_action(&page, "<form method=post><input type=password name=p></form>"), Some(page));
+    }
+}
+
+#[cfg(test)]
+mod mass_assignment_tests {
+    use super::*;
+
+    #[test]
+    fn markers_ignore_spacing_and_case() {
+        assert_eq!(privileged_markers(r#"{"Role": "Admin", "name": "a"}"#), vec!["\"role\":\"admin\""]);
+        assert!(privileged_markers(r#"{"role":"user","admin_contact":"x"}"#).is_empty());
     }
 }

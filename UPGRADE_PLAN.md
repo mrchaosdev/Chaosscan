@@ -1,6 +1,6 @@
 # Chaos Upgrade Plan
 
-> Last updated: 2026-07-09
+> Last updated: 2026-12-13
 
 This document is the upgrade blueprint for turning Chaos from a local-first web scanner into a serious authorized web security assessment product. Keep this file current whenever a workflow, schema, engine, or deployment assumption changes.
 
@@ -94,6 +94,18 @@ GET    /api/scans/{scan_id}/report.md
 PATCH  /api/scans/{scan_id}/findings/{finding_id}
 GET    /api/engagements
 GET    /api/engagements/{engagement_id}
+GET    /api/targets[?engagementId=]
+POST   /api/targets
+GET    /api/targets/{target_id}
+PATCH  /api/targets/{target_id}
+DELETE /api/targets/{target_id}
+POST   /api/targets/{target_id}/scans
+GET    /api/credential-profiles
+POST   /api/credential-profiles
+GET    /api/credential-profiles/{profile_id}
+PATCH  /api/credential-profiles/{profile_id}
+DELETE /api/credential-profiles/{profile_id}
+POST   /api/credential-profiles/{profile_id}/validate
 GET    /api/internal/oob/hits
 GET    /metrics
 ANY    /oob/cb/{token}
@@ -114,6 +126,9 @@ Frontend proxy routes mirror these paths and enforce frontend session auth befor
 - `scan_external_evidence_findings`
 - `audit_events`
 - `scan_progress_events`
+- `targets` (migration `006`): saved target per job with engine/page budget/scope/auth profile
+- `credential_profiles` (migration `006`): encrypted, write-only auth bundles plus non-secret display metadata and last validation result
+- `scan_runs` also carries `worker_id`/`heartbeat_at`/`attempt_count` (migration `005`, worker leases) and `target_id`/`credential_profile_id` (migration `006`)
 
 `organizations`/`projects`/`targets`/`scan_runs.target_id` no longer exist anywhere — they were in the old `001_init.sql` but no query in the codebase ever read or wrote them, so they were dropped rather than carried forward as dead schema. If Milestone 3 (target CRUD) gets built, add a real migration for them then, wired to actual queries.
 
@@ -149,7 +164,7 @@ Before real multi-user production:
 
 - ~~encrypt auth material at rest~~ — done, see above
 - ~~add retention policy~~ — done: `RULESCAN_CREDENTIAL_RETENTION_DAYS`/`RULESCAN_CREDENTIAL_PURGE_INTERVAL_SECS`, `db.rs::purge_expired_credentials` nulls encrypted columns after a finished scan's retention window, `scan.credentials_purged` audit event per purge
-- add a `credential_profiles` table
+- ~~add a `credential_profiles` table~~ — done 2026-12-13 (see Database Shape; `LoginConfig`/`ScanOptions` `Debug` output now redacts passwords and header values too)
 - redact auth material from logs and evidence
 - **not applicable — this is a single-admin internal tool, not multi-tenant SaaS** (confirmed with the owner; drop any remaining "multi-user" framing in this doc)
 
@@ -374,9 +389,10 @@ Current:
 
 Next:
 
-- worker heartbeat
-- retry with backoff
-- dead-letter state
+- ~~worker heartbeat~~ — done 2026-12-13: each claim starts a lease (`worker_id`, `heartbeat_at`); the worker renews it every `RULESCAN_WORKER_HEARTBEAT_SECS` independently of scan progress, so a long quiet phase no longer looks stale. A worker that loses its lease stops and writes nothing (checked again right before persisting results).
+- ~~retry with backoff~~ — done: `Database::recover_lost_jobs` requeues jobs whose heartbeat is older than `RULESCAN_WORKER_HEARTBEAT_STALE_SECS`; database errors in the worker loop back off exponentially (1s→30s) instead of exiting the process; the worker also retries its initial connection.
+- ~~dead-letter state~~ — done as `failed` with an explicit "giving up (dead-lettered)" message once `RULESCAN_JOB_MAX_ATTEMPTS` claims are used. Only lost workers are retried; scan errors/timeouts are final.
+- graceful shutdown: SIGTERM/Ctrl+C hands the running job back to the queue without spending an attempt (`release_job`). The SQL path is integration-tested; the Unix SIGTERM handler itself has not been exercised live yet (verification ran on Windows).
 - cancel token checked between long active probes
 - queue latency metrics
 - optional Redis/RabbitMQ broker when throughput demands it

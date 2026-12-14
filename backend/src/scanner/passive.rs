@@ -445,9 +445,9 @@ fn check_cors_wildcard(page: &PageSnapshot, rule: &Rule, findings: &mut Vec<Scan
         .map(|v| v.trim().eq_ignore_ascii_case("true"))
         .unwrap_or(false);
     let evidence = if with_creds {
-        "Access-Control-Allow-Origin: * combined with Access-Control-Allow-Credentials: true -- any origin can make credentialed cross-origin requests.".to_string()
+        "Access-Control-Allow-Origin: * with Access-Control-Allow-Credentials: true. Browsers refuse this combination, so credentialed cross-origin reads fail; the header pair signals a misconfigured CORS policy.".to_string()
     } else {
-        "Access-Control-Allow-Origin: * -- any origin may read this response.".to_string()
+        "Access-Control-Allow-Origin: * lets any website read this response, but never with the visitor's cookies, so it exposes only what an anonymous request could fetch. It matters only if this response holds non-public data, such as on an intranet host.".to_string()
     };
     findings.push(finding(rule, &page.url, None, "response header", evidence));
 }
